@@ -1,6 +1,7 @@
-// Request body helpers that work whether or not Vercel's body parser ran.
-// Functions that need the exact bytes (webhook signature, multipart upload)
-// export `config = { api: { bodyParser: false } }` and read the stream here.
+// Request body helpers for plain Vercel Node functions (not Next.js).
+// Vercel parses req.body lazily, only when it's accessed. Paths that need the
+// exact bytes (webhook signature, multipart upload) call readRawBody BEFORE
+// anything reads req.body, and must never access req.body themselves.
 
 const MAX_BODY = 5 * 1024 * 1024 // Vercel caps request bodies at 4.5 MB anyway
 

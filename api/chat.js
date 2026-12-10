@@ -6,9 +6,9 @@ import { createTokenCache } from './_lib/mystorehub.js'
 import { loadConversation } from './_lib/db.js'
 import { backfillMessages, markRead, sendImage, sendText, syncShopee } from './_lib/shopeeChat.js'
 
-// Upload needs the raw multipart stream, so the body is parsed here
-// (readJsonBody handles JSON actions either way).
-export const config = { api: { bodyParser: false } }
+// Plain Vercel Node functions parse req.body lazily (only when accessed), so the
+// upload action reads the raw multipart stream first and never touches req.body.
+// JSON actions use readJsonBody, which works either way.
 
 // /api/chat?action=sync|messages|send|read|upload — browser calls, user JWT required.
 const ACTIONS = {

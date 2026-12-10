@@ -1,8 +1,9 @@
 import { dispatch, json, notImplemented } from './_lib/http.js'
 import { handleShopeePush } from './_lib/shopeeWebhook.js'
 
-// Shopee's push signature covers the exact raw bytes, so Vercel must not parse the body.
-export const config = { api: { bodyParser: false } }
+// Shopee's push signature covers the exact raw bytes. Plain Vercel Node functions
+// parse req.body lazily, so readRawBody reads the stream before anything touches req.body.
+// (`config.api.bodyParser` is a Next.js-only setting and is ignored here.)
 
 // POST /api/webhook?platform=shopee|lazada|tiktok
 // Called by the marketplaces, NOT the browser: no user JWT. Each platform is

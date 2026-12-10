@@ -133,8 +133,14 @@ export async function handleShopeePush(req, res) {
     return json(res, 200, { ok: true })
   }
 
+  if (req._rawBodyInexact) {
+    // Stream was already consumed and only a parsed object is left: the bytes
+    // Shopee signed are gone, so the signature can't be checked.
+    console.warn('[webhook] raw body unavailable')
+    return json(res, 401, { error: 'Raw body unavailable' })
+  }
   if (!verifyPushSignature(callbackUrl(req), raw, req.headers.authorization)) {
-    console.warn('[webhook] bad signature', req._rawBodyInexact ? '(raw body unavailable)' : '')
+    console.warn('[webhook] bad signature')
     return json(res, 401, { error: 'Invalid signature' })
   }
   if (!body) return json(res, 400, { error: 'Invalid JSON' })
