@@ -1,6 +1,12 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "regions": ["sin1"],
+  "functions": {
+    "api/chat.js": { "maxDuration": 60 },
+    "api/webhook.js": { "maxDuration": 10 },
+    "api/integrations.js": { "maxDuration": 15 },
+    "api/cron.js": { "maxDuration": 60 }
+  },
   "rewrites": [
     { "source": "/((?!api/|.*\\.[a-zA-Z0-9]+$).*)", "destination": "/index.html" }
   ],

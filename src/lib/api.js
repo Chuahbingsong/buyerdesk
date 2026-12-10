@@ -2,7 +2,7 @@ import { supabase } from '@/lib/supabase'
 
 export class ApiError extends Error {
   constructor(status, body) {
-    super(body?.error || `Request failed (${status})`)
+    super(body?.detail || body?.error || `Request failed (${status})`)
     this.status = status
     this.body = body
   }
@@ -10,18 +10,19 @@ export class ApiError extends Error {
 
 /**
  * Calls a Vercel function in /api with the user's Supabase JWT.
- * e.g. callApi('chat', 'send', { conversation_uuid, text })
+ * body: plain object (sent as JSON) or FormData (sent as multipart).
  */
 export async function callApi(fn, action, body = {}) {
   const { data } = await supabase.auth.getSession()
   const token = data.session?.access_token
+  const isForm = body instanceof FormData
   const res = await fetch(`/api/${fn}?action=${encodeURIComponent(action)}`, {
     method: 'POST',
     headers: {
-      'Content-Type': 'application/json',
+      ...(isForm ? {} : { 'Content-Type': 'application/json' }),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
-    body: JSON.stringify(body),
+    body: isForm ? body : JSON.stringify(body),
   })
   let json = null
   try {
@@ -34,8 +35,24 @@ export async function callApi(fn, action, body = {}) {
 }
 
 export const chatApi = {
-  send: (conversationUuid, text) => callApi('chat', 'send', { conversation_uuid: conversationUuid, text }),
+  sync: (full = false) => callApi('chat', 'sync', { full }),
+  messages: (conversationUuid, beforeMessageId) =>
+    callApi('chat', 'messages', {
+      conversation_uuid: conversationUuid,
+      ...(beforeMessageId ? { before_message_id: beforeMessageId } : {}),
+    }),
+  send: (conversationUuid, text, clientId) =>
+    callApi('chat', 'send', { conversation_uuid: conversationUuid, text, client_id: clientId }),
+  upload: (conversationUuid, file, clientId) => {
+    const form = new FormData()
+    form.append('conversation_uuid', conversationUuid)
+    form.append('client_id', clientId)
+    form.append('file', file, file.name || 'image.jpg')
+    return callApi('chat', 'upload', form)
+  },
   markRead: (conversationUuid) => callApi('chat', 'read', { conversation_uuid: conversationUuid }),
-  // TODO: upload will need multipart or a signed URL flow; JSON placeholder for now.
-  upload: (conversationUuid, fileName) => callApi('chat', 'upload', { conversation_uuid: conversationUuid, file_name: fileName }),
+}
+
+export const integrationsApi = {
+  buyerOrders: (conversationUuid) => callApi('integrations', 'buyer_orders', { conversation_uuid: conversationUuid }),
 }

@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useMatch } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 import ConversationList from '@/components/inbox/ConversationList'
 import ChatPane, { ChatEmptyState } from '@/components/chat/ChatPane'
 import OrderPanel from '@/components/orders/OrderPanel'
 import { useConversations } from '@/hooks/useConversations'
 import { useShops } from '@/hooks/useShops'
-import { chatApi } from '@/lib/api'
+import { runSync } from '@/lib/sync'
 import { fetchConversation } from '@/lib/data'
 import { shopKey } from '@/lib/platforms'
 import { cn } from '@/lib/utils'
@@ -55,13 +57,38 @@ export default function InboxPage() {
     }
   }, [activeId, inList, fetched?.id])
 
-  // Mark read when a chat is opened: clear the badge locally and tell the API.
+  // ChatPane calls /api/chat?action=read; this clears the badge locally right away.
   const { patchLocal } = list
+  const onRead = useCallback(
+    (id) => {
+      patchLocal(id, { unread_count: 0 })
+      setFetched((cur) => (cur?.id === id ? { ...cur, unread_count: 0 } : cur))
+    },
+    [patchLocal],
+  )
+
+  // Sync conversations from the platforms once on app open (throttled to 60 s
+  // in lib/sync.js) and from the Refresh button. Results arrive via realtime.
+  const { t } = useTranslation()
+  const [refreshing, setRefreshing] = useState(false)
   useEffect(() => {
-    if (!activeId) return
-    patchLocal(activeId, { unread_count: 0 })
-    chatApi.markRead(activeId).catch(() => {}) // TODO: 501 until /api/chat?action=read is implemented
-  }, [activeId, patchLocal])
+    const id = setTimeout(() => {
+      runSync().catch((err) => console.warn('[sync] on open failed:', err.status ?? err.message))
+    }, 800)
+    return () => clearTimeout(id)
+  }, [])
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true)
+    try {
+      const r = await runSync({ force: true })
+      if (r?.failed?.length) toast.warning(t('inbox.syncPartial', { count: r.failed.length }))
+      else if (r) toast.success(t('inbox.synced', { count: r.upserted }))
+    } catch (err) {
+      toast.error(t('inbox.syncFailed', { message: err.message }))
+    } finally {
+      setRefreshing(false)
+    }
+  }, [t])
 
   const [showOrders, setShowOrders] = useState(false)
   useEffect(() => setShowOrders(false), [activeId])
@@ -80,6 +107,8 @@ export default function InboxPage() {
           searchInput={searchInput}
           onSearchChange={setSearchInput}
           activeId={activeId}
+          onRefresh={onRefresh}
+          refreshing={refreshing}
         />
       </aside>
 
@@ -90,6 +119,7 @@ export default function InboxPage() {
             conversation={conversation}
             shopName={shopName}
             onShowOrders={() => setShowOrders(true)}
+            onRead={onRead}
           />
         ) : (
           <ChatEmptyState />

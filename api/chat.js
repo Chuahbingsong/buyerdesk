@@ -1,37 +1,75 @@
-import { dispatch, notImplemented } from './_lib/http.js'
+import { HttpError, dispatch, json } from './_lib/http.js'
 import { requireUser } from './_lib/auth.js'
+import { parseMultipart, readJsonBody, readRawBody } from './_lib/body.js'
+import { getSupabaseAdmin } from './_lib/supabaseAdmin.js'
+import { createTokenCache } from './_lib/mystorehub.js'
+import { loadConversation } from './_lib/db.js'
+import { backfillMessages, markRead, sendImage, sendText, syncShopee } from './_lib/shopeeChat.js'
+
+// Upload needs the raw multipart stream, so the body is parsed here
+// (readJsonBody handles JSON actions either way).
+export const config = { api: { bodyParser: false } }
 
 // /api/chat?action=sync|messages|send|read|upload — browser calls, user JWT required.
 const ACTIONS = {
+  // body { full?: boolean } — on app open (throttled client-side) and from the Refresh button. Never on an interval.
   sync: {
     methods: ['POST'],
-    handler: (req, res) =>
-      notImplemented(res, 'chat.sync', 'Pull recent conversations from each active shop (token via MyStore Hub get_token) and upsert into conversations.'),
+    handler: async (req, res, ctx) => {
+      const body = await readJsonBody(req)
+      const result = await syncShopee({ ...ctx, full: body.full === true })
+      return json(res, 200, result)
+    },
   },
+
+  // body { conversation_uuid, before_message_id? } — history backfill from Shopee.
   messages: {
     methods: ['POST'],
-    handler: (req, res) =>
-      notImplemented(res, 'chat.messages', 'Backfill older messages for { conversation_uuid } from the platform when the DB runs out.'),
+    handler: async (req, res, ctx) => {
+      const body = await readJsonBody(req)
+      const conv = await loadConversation(ctx.admin, body.conversation_uuid)
+      const before = body.before_message_id ? String(body.before_message_id) : null
+      return json(res, 200, await backfillMessages({ ...ctx, conv, before }))
+    },
   },
+
+  // body { conversation_uuid, text, client_id? }
   send: {
     methods: ['POST'],
-    handler: (req, res) =>
-      notImplemented(res, 'chat.send', 'Send { conversation_uuid, text } via platform API; insert message (status sent/failed); update conversation last_message_*.'),
+    handler: async (req, res, ctx) => {
+      const body = await readJsonBody(req)
+      const conv = await loadConversation(ctx.admin, body.conversation_uuid)
+      return json(res, 200, await sendText({ ...ctx, conv, clientId: body.client_id, text: body.text }))
+    },
   },
-  read: {
-    methods: ['POST'],
-    handler: (req, res) =>
-      notImplemented(res, 'chat.read', 'Mark { conversation_uuid } read on the platform and set unread_count = 0.'),
-  },
+
+  // multipart: file, conversation_uuid, client_id?
   upload: {
     methods: ['POST'],
-    handler: (req, res) =>
-      notImplemented(res, 'chat.upload', 'Upload image to the platform CDN, then send an image message; store only the URL.'),
+    handler: async (req, res, ctx) => {
+      const type = req.headers['content-type'] || ''
+      if (!type.startsWith('multipart/form-data')) throw new HttpError(415, 'multipart/form-data required')
+      const { fields, files } = parseMultipart(await readRawBody(req), type)
+      const file = files.find((f) => f.field === 'file') ?? files[0]
+      const conv = await loadConversation(ctx.admin, fields.conversation_uuid)
+      return json(res, 200, await sendImage({ ...ctx, conv, clientId: fields.client_id, file }))
+    },
+  },
+
+  // body { conversation_uuid }
+  read: {
+    methods: ['POST'],
+    handler: async (req, res, ctx) => {
+      const body = await readJsonBody(req)
+      const conv = await loadConversation(ctx.admin, body.conversation_uuid)
+      return json(res, 200, await markRead({ ...ctx, conv }))
+    },
   },
 }
 
 export default async function handler(req, res) {
   const user = await requireUser(req, res)
   if (!user) return
-  return dispatch(req, res, ACTIONS, { user })
+  // Tokens are cached for this invocation only.
+  return dispatch(req, res, ACTIONS, { user, admin: getSupabaseAdmin(), tokens: createTokenCache() })
 }

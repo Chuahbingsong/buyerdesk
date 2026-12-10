@@ -48,6 +48,20 @@ export function formatListTime(value, t, lang) {
   }).format(new Date(value))
 }
 
+/** e.g. 03/12/2026, 14:05 (Malaysia time). */
+export function formatDateTime(value, lang) {
+  if (!value) return ''
+  return new Intl.DateTimeFormat(localeFor(lang), {
+    timeZone: TIME_ZONE,
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(new Date(value))
+}
+
 /** Label for the date separator between chat bubbles. */
 export function formatDateSeparator(value, t, lang) {
   const diff = dayDiff(value)
