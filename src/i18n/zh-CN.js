@@ -31,6 +31,10 @@ export default {
     settings: '设置',
     unknownBuyer: '未知买家',
     image: '[图片]',
+    refresh: '刷新',
+    synced: '同步完成，更新了 {{count}} 个会话',
+    syncPartial: '同步完成，但有 {{count}} 个店铺失败',
+    syncFailed: '同步失败：{{message}}',
   },
   chat: {
     emptyTitle: '请选择会话',
@@ -49,6 +53,18 @@ export default {
     unsupported: '[{{type}}]',
     failed: '发送失败',
     sending: '发送中…',
+    retry: '重试',
+    cannotRetry: '此消息无法重试',
+    tooLong: '消息超过 600 个字符',
+    imageType: '仅支持 JPG、PNG 或 GIF 图片',
+    imageTooLarge: '图片大于 4 MB',
+    sticker: '贴图',
+    unsupportedMessage: '不支持的消息',
+    orderCard: '订单',
+    warnings: {
+      buyer_inactive_7d: '买家最后一条消息已超过 7 天，Shopee 可能会拦截或标记此回复。',
+      seller_streak_5: '您已连续发送 5 条消息且买家未回复，Shopee 可能会限制继续发送。',
+    },
   },
   orders: {
     title: '来自 MyStore Hub 的订单',
@@ -56,6 +72,8 @@ export default {
     buyer: '买家',
     buyerId: '买家 ID',
     shop: '店铺',
+    loadFailed: '无法从 MyStore Hub 加载订单',
+    none: '未找到该买家的订单',
   },
   deepLink: {
     finding: '正在查找聊天…',

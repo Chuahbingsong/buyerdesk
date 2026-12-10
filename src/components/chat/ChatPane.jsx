@@ -1,14 +1,19 @@
-import { Fragment, useLayoutEffect, useRef } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { ArrowLeft, Loader2, MessagesSquare, ReceiptText } from 'lucide-react'
+import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { useMessages } from '@/hooks/useMessages'
+import { chatApi } from '@/lib/api'
 import { formatDateSeparator, klDayKey } from '@/lib/time'
 import BuyerAvatar from '@/components/inbox/BuyerAvatar'
 import PlatformBadge from '@/components/inbox/PlatformBadge'
 import MessageBubble from './MessageBubble'
 import Composer from './Composer'
+
+const STALE_BUYER_MS = 7 * 24 * 60 * 60 * 1000
+const SELLER_STREAK = 5
 
 export function ChatEmptyState() {
   const { t } = useTranslation()
@@ -23,26 +28,147 @@ export function ChatEmptyState() {
   )
 }
 
-export default function ChatPane({ conversationId, conversation, shopName, onShowOrders }) {
+function sendErrorText(err, t) {
+  if ([404, 405, 501].includes(err?.status)) return t('chat.notImplemented')
+  if (err?.body?.code === 'too_long') return t('chat.tooLong')
+  return err?.message ?? String(err)
+}
+
+/** Shopee-policy warnings shown above the composer (non-blocking). */
+function useSendWarnings(messages, conversation) {
+  return useMemo(() => {
+    const out = []
+    const real = messages.filter((m) => m.from_role !== 'system' && m.status !== 'failed')
+    const lastBuyer = [...real].reverse().find((m) => m.from_role === 'buyer')
+    const lastBuyerAt =
+      lastBuyer?.created_at ?? (conversation?.last_message_from === 'buyer' ? conversation.last_message_at : null)
+    if (lastBuyerAt && Date.now() - Date.parse(lastBuyerAt) > STALE_BUYER_MS) out.push('buyer_inactive_7d')
+    let streak = 0
+    for (let i = real.length - 1; i >= 0 && real[i].from_role === 'seller'; i--) streak++
+    if (streak >= SELLER_STREAK) out.push('seller_streak_5')
+    return out
+  }, [messages, conversation])
+}
+
+export default function ChatPane({ conversationId, conversation, shopName, onShowOrders, onRead }) {
   const { t, i18n } = useTranslation()
   const navigate = useNavigate()
-  const { messages, loading, loadingOlder, olderCursor, loadOlder, error } = useMessages(conversationId)
+  const { messages, loading, loadingOlder, hasOlder, loadOlder, error, upsertLocal, removeLocal } =
+    useMessages(conversationId)
+  const warnings = useSendWarnings(messages, conversation)
+
+  // ---------- sending (optimistic) ----------
+
+  const applyResult = useCallback(
+    (clientId, result) => {
+      if (result?.replaced_id) removeLocal(result.replaced_id)
+      if (result?.message) upsertLocal(result.message)
+    },
+    [removeLocal, upsertLocal],
+  )
+
+  const markFailed = useCallback(
+    (clientId, err) => {
+      // Server-side failures return the stored row (status 'failed' + send_error).
+      const row = err?.body?.row
+      upsertLocal(row ? row : { id: clientId, status: 'failed' })
+      toast.error(sendErrorText(err, t))
+    },
+    [upsertLocal, t],
+  )
+
+  const sendText = useCallback(
+    async (text, clientId = crypto.randomUUID()) => {
+      upsertLocal({
+        id: clientId,
+        conversation_uuid: conversationId,
+        platform: conversation?.platform,
+        message_id: `local:${clientId}`,
+        from_role: 'seller',
+        message_type: 'text',
+        text,
+        content: { text },
+        status: 'sending',
+        created_at: new Date().toISOString(),
+        _retry: { kind: 'text', text },
+      })
+      try {
+        applyResult(clientId, await chatApi.send(conversationId, text, clientId))
+      } catch (err) {
+        markFailed(clientId, err)
+      }
+    },
+    [conversationId, conversation?.platform, upsertLocal, applyResult, markFailed],
+  )
+
+  const sendImage = useCallback(
+    async (file, clientId = crypto.randomUUID()) => {
+      const preview = URL.createObjectURL(file)
+      upsertLocal({
+        id: clientId,
+        conversation_uuid: conversationId,
+        platform: conversation?.platform,
+        message_id: `local:${clientId}`,
+        from_role: 'seller',
+        message_type: 'image',
+        text: null,
+        content: { url: preview, thumb_url: preview },
+        status: 'sending',
+        created_at: new Date().toISOString(),
+        _retry: { kind: 'image', file },
+      })
+      try {
+        applyResult(clientId, await chatApi.upload(conversationId, file, clientId))
+      } catch (err) {
+        markFailed(clientId, err)
+      }
+    },
+    [conversationId, conversation?.platform, upsertLocal, applyResult, markFailed],
+  )
+
+  const retry = useCallback(
+    (m) => {
+      if (m._retry?.kind === 'image') return sendImage(m._retry.file, m.id)
+      const text = m._retry?.text ?? m.text ?? m.content?.text
+      if (text) return sendText(text, m.id)
+      toast.error(t('chat.cannotRetry'))
+    },
+    [sendImage, sendText, t],
+  )
+
+  // ---------- mark read (after messages are loaded; again when new buyer messages arrive) ----------
+
+  const readKeyRef = useRef(null)
+  const lastMessageId = messages[messages.length - 1]?.id
+  useEffect(() => {
+    if (loading || !conversation || conversation.id !== conversationId || !(conversation.unread_count > 0)) return
+    const key = `${conversationId}:${lastMessageId ?? ''}:${conversation.unread_count}`
+    if (readKeyRef.current === key) return
+    readKeyRef.current = key
+    onRead?.(conversationId)
+    chatApi.markRead(conversationId).catch((err) => console.warn('[read] failed:', err.status ?? err.message))
+  }, [loading, conversation, conversationId, lastMessageId, onRead])
+
+  // ---------- scrolling ----------
 
   const scrollRef = useRef(null)
   const atBottomRef = useRef(true)
   const prependAnchorRef = useRef(null) // { height, top } captured before loading older
   const lastIdRef = useRef(null)
 
+  const requestOlder = useCallback(() => {
+    const el = scrollRef.current
+    if (!el) return
+    prependAnchorRef.current = { height: el.scrollHeight, top: el.scrollTop }
+    loadOlder()
+  }, [loadOlder])
+
   const onScroll = (e) => {
     const el = e.currentTarget
     atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120
-    if (el.scrollTop < 120 && olderCursor && !loadingOlder) {
-      prependAnchorRef.current = { height: el.scrollHeight, top: el.scrollTop }
-      loadOlder()
-    }
+    if (el.scrollTop < 120 && hasOlder && !loadingOlder) requestOlder()
   }
 
-  // New chat: reset scroll bookkeeping.
   useLayoutEffect(() => {
     atBottomRef.current = true
     lastIdRef.current = null
@@ -67,6 +193,13 @@ export default function ChatPane({ conversationId, conversation, shopName, onSho
     }
     lastIdRef.current = lastId
   }, [messages, loading, loadingOlder])
+
+  // Short history that doesn't fill the pane can't be scrolled: fetch older automatically.
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el || loading || loadingOlder || !hasOlder) return
+    if (el.scrollHeight <= el.clientHeight + 8) requestOlder()
+  }, [loading, loadingOlder, hasOlder, messages.length, requestOlder])
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -99,7 +232,7 @@ export default function ChatPane({ conversationId, conversation, shopName, onSho
         ) : (
           <>
             <p className="py-2 text-center text-xs text-muted-foreground">
-              {loadingOlder ? t('chat.loadingOlder') : !olderCursor ? t('chat.beginning') : ' '}
+              {loadingOlder ? t('chat.loadingOlder') : !hasOlder ? t('chat.beginning') : ' '}
             </p>
             {messages.map((m, i) => {
               const day = klDayKey(m.created_at)
@@ -113,7 +246,7 @@ export default function ChatPane({ conversationId, conversation, shopName, onSho
                       <div className="h-px flex-1 bg-border" />
                     </div>
                   )}
-                  <MessageBubble message={m} />
+                  <MessageBubble message={m} platform={conversation?.platform} onRetry={retry} />
                 </Fragment>
               )
             })}
@@ -121,7 +254,7 @@ export default function ChatPane({ conversationId, conversation, shopName, onSho
         )}
       </div>
 
-      <Composer key={conversationId} conversationId={conversationId} />
+      <Composer key={conversationId} warnings={warnings} onSendText={sendText} onSendImage={sendImage} />
     </div>
   )
 }

@@ -16,7 +16,7 @@ Copy `.env.example` to `.env.local` and fill it in.
 | `VITE_SUPABASE_URL` | browser + server | Buyerdesk Supabase project URL |
 | `VITE_SUPABASE_ANON_KEY` | browser | anon key; RLS limits every table to authenticated users |
 | `SUPABASE_SERVICE_ROLE_KEY` | server only | used in `api/_lib/supabaseAdmin.js`; never prefix with `VITE_` |
-| `MYSTOREHUB_API_URL` | server | e.g. `https://mystorehub.vercel.app` |
+| `MYSTOREHUB_API_URL` | server | full function URL, e.g. `https://mystorehub.vercel.app/api/tiktok`; Buyerdesk appends `?action=get_token` / `?action=buyer_orders` |
 | `MYSTOREHUB_API_SECRET` | server | must equal MyStore Hub's `BUYERDESK_API_SECRET` (sent as `x-buyerdesk-secret`) |
 | `SHOPEE_PARTNER_ID`, `SHOPEE_PARTNER_KEY` | server | Shopee Open Platform app credentials |
 | `VITE_VAPID_PUBLIC_KEY` | browser | web push; generate with `npx web-push generate-vapid-keys` |
@@ -59,7 +59,62 @@ src/
   i18n/                 en + zh-CN
 ```
 
-Every `/api` action is currently a stub that returns `501 { error, action, todo }`.
+Still stubs that return `501`: `webhook?platform=lazada|tiktok`, `integrations?action=push_subscribe|push_test` and `cron?action=reconcile`.
+
+## Shopee chat
+
+### Shopee console setup
+
+- The app needs the SellerChat API permission.
+- In Push Mechanism, enable **Webchat Push (code 10)**.
+- Set the live push callback URL to:
+
+  ```
+  https://<domain>/api/webhook?platform=shopee
+  ```
+
+  For example: `https://buyerdesk.vercel.app/api/webhook?platform=shopee`.
+
+  Shopee signs each push with `hex HMAC-SHA256(partner_key, callback_url + '|' + raw_body)`, sent in the `Authorization` header. The function rebuilds the callback URL from the request's `x-forwarded-proto`, `host` and path, so the URL in the console must match **exactly**: same scheme, same host (no `www.` difference), the same `?platform=shopee` and no trailing slash. A mismatch fails every push with 401 (logged as `[webhook] bad signature`).
+
+- Every Shopee shop must have a row in `shops` (`platform='shopee'`, `shop_id` = the Shopee shop id, `shop_name`, `active=true`). Pushes and syncs for shops that aren't in `shops` fail on the foreign key.
+
+### Tokens
+
+Buyerdesk never stores or refreshes Shopee tokens. For each request it calls
+`POST ${MYSTOREHUB_API_URL}?action=get_token` with header `x-buyerdesk-secret`
+and body `{platform:'shopee', shop_id}`, then keeps the token in memory for that one invocation only (`createTokenCache()` in `api/_lib/mystorehub.js`). Tokens are never logged; errors log only Shopee's `error` code and `request_id`.
+
+### How data flows
+
+| Trigger | Call | What it does |
+| --- | --- | --- |
+| App open (at most once per 60 s) and the Refresh button | `chat?action=sync` `{full?}` | For each active Shopee shop, reads `get_conversation_list` (1 page of 25, or up to 10 pages with `full: true`) and upserts only the conversations that changed |
+| Opening a chat with no local messages, or scrolling past local history | `chat?action=messages` `{conversation_uuid, before_message_id?}` | Reads `get_message` (50 at a time) and inserts the messages it doesn't already have |
+| Composer | `chat?action=send` `{conversation_uuid, text, client_id}` | Inserts a `sending` row, calls `send_message`, then marks the row `sent` (with the real message_id) or `failed` |
+| Image button | `chat?action=upload` (multipart: `file`, `conversation_uuid`, `client_id`) | Calls `upload_image`, then `send_message` with type image |
+| Chat opened with unread messages | `chat?action=read` | Calls `read_conversation` up to the latest buyer message, then sets `unread_count = 0` |
+| Shopee push code 10 | `webhook?platform=shopee` | Verifies the signature, upserts the message, updates the conversation, adds 1 to unread for buyer messages, and calls `notifyNewMessage()` (a no-op for now) |
+
+Notes:
+
+- `client_id` is the optimistic bubble's id and becomes the stored row's id, so realtime updates land on the same bubble.
+- When Shopee pushes our own sent message back, the webhook adopts the matching `sending` row instead of inserting a duplicate.
+- The webhook makes no outbound call except one `get_one_conversation` for a conversation it hasn't seen, capped at 1.5 s. If that call is too slow, the conversation is created from the push data alone.
+
+### Shopee limits
+
+The composer enforces these and the server checks them again:
+
+- A message can be at most 600 characters; the server rejects longer ones with 400.
+- A warning shows when the buyer's last message is more than 7 days old.
+- A warning shows after 5 seller messages in a row with no buyer reply.
+
+The warnings don't block sending.
+
+### Testing a push locally
+
+`vercel dev` with a tunnel (for example `cloudflared tunnel --url http://localhost:3000`) works, but you must register the tunnel URL as the callback, because the signature includes it.
 
 ## Data and egress rules
 

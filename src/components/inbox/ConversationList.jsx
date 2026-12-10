@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { Loader2, Search, Settings } from 'lucide-react'
+import { Loader2, RefreshCw, Search, Settings } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -38,6 +38,8 @@ export default function ConversationList({
   searchInput,
   onSearchChange,
   activeId,
+  onRefresh,
+  refreshing,
 }) {
   const { t } = useTranslation()
   const platforms = PLATFORMS.filter((p) => shops.some((s) => s.platform === p))
@@ -52,11 +54,23 @@ export default function ConversationList({
       <header className="pt-safe border-b">
         <div className="flex h-14 items-center justify-between px-4">
           <h1 className="text-lg font-semibold">{t('inbox.title')}</h1>
-          <Button variant="ghost" size="icon" asChild aria-label={t('inbox.settings')}>
-            <Link to="/settings">
-              <Settings />
-            </Link>
-          </Button>
+          <div className="flex items-center">
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={onRefresh}
+              disabled={refreshing}
+              aria-label={t('inbox.refresh')}
+              title={t('inbox.refresh')}
+            >
+              <RefreshCw className={refreshing ? 'animate-spin' : ''} />
+            </Button>
+            <Button variant="ghost" size="icon" asChild aria-label={t('inbox.settings')}>
+              <Link to="/settings">
+                <Settings />
+              </Link>
+            </Button>
+          </div>
         </div>
 
         <div className="flex gap-2 overflow-x-auto px-3 pb-2 [scrollbar-width:none]">

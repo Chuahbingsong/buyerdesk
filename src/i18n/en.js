@@ -31,6 +31,10 @@ export default {
     settings: 'Settings',
     unknownBuyer: 'Unknown buyer',
     image: '[Image]',
+    refresh: 'Refresh',
+    synced: 'Synced — {{count}} conversations updated',
+    syncPartial: 'Synced, but {{count}} shop(s) failed',
+    syncFailed: 'Sync failed: {{message}}',
   },
   chat: {
     emptyTitle: 'Select a conversation',
@@ -49,6 +53,18 @@ export default {
     unsupported: '[{{type}}]',
     failed: 'Failed',
     sending: 'Sending…',
+    retry: 'Retry',
+    cannotRetry: 'This message can no longer be retried',
+    tooLong: 'Message is longer than 600 characters',
+    imageType: 'Only JPG, PNG or GIF images',
+    imageTooLarge: 'Image is larger than 4 MB',
+    sticker: 'Sticker',
+    unsupportedMessage: 'Unsupported message',
+    orderCard: 'Order',
+    warnings: {
+      buyer_inactive_7d: "The buyer's last message is more than 7 days old. Shopee may block or flag this reply.",
+      seller_streak_5: 'You have sent 5 messages in a row without a buyer reply. Shopee may restrict further messages.',
+    },
   },
   orders: {
     title: 'Orders from MyStore Hub',
@@ -56,6 +72,8 @@ export default {
     buyer: 'Buyer',
     buyerId: 'Buyer ID',
     shop: 'Shop',
+    loadFailed: 'Could not load orders from MyStore Hub',
+    none: 'No orders found for this buyer',
   },
   deepLink: {
     finding: 'Finding chat…',
