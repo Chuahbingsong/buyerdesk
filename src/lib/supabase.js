@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js'
 
-const url = import.meta.env.VITE_SUPABASE_URL
+// Tolerate a pasted REST URL (…/rest/v1/) or trailing slash: supabase-js needs the bare project URL.
+const url = (import.meta.env.VITE_SUPABASE_URL || '').trim().replace(/\/rest\/v1\/?$/, '').replace(/\/+$/, '')
 const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY
 
 /** false when .env.local is missing — main.jsx shows a setup message instead of a blank page. */
