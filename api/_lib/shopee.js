@@ -121,9 +121,19 @@ export function uploadImage(auth, file) {
 // ---------- push (webhook) ----------
 
 /** Authorization header = hex HMAC-SHA256(partner_key, callback_url + '|' + raw_body) */
+/**
+ * Shopee signs pushes with the "Live Push Partner Key" from Console → Push Mechanism,
+ * which is separate from the API partner key. Falls back to SHOPEE_PARTNER_KEY.
+ */
+function pushKey() {
+  const key = process.env.SHOPEE_PUSH_PARTNER_KEY || process.env.SHOPEE_PARTNER_KEY
+  if (!key) throw new ShopeeError('config', 'SHOPEE_PUSH_PARTNER_KEY not configured')
+  return key
+}
+
 export function verifyPushSignature(callbackUrl, rawBody, authorization) {
   if (!authorization) return false
-  const { key } = partner()
+  const key = pushKey()
   const expected = crypto
     .createHmac('sha256', key)
     .update(Buffer.concat([Buffer.from(`${callbackUrl}|`), rawBody]))
