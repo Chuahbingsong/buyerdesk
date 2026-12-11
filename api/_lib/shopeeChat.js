@@ -30,6 +30,8 @@ function requireShopee(conv) {
 
 // ---------- sync ----------
 
+const nowNano = () => (BigInt(Date.now()) * 1000000n).toString()
+
 const SYNC_FIELDS = ['buyer_id', 'buyer_name', 'buyer_avatar', 'unread_count', 'last_message_text', 'last_message_from']
 
 function changed(next, prev) {
@@ -46,11 +48,13 @@ async function syncShop({ admin, tokens, shopId, full }) {
   const list = []
   let cursor = null
   for (let page = 0; page < maxPages; page++) {
+    // Always walk backwards from "now": direction 'latest' without a start time
+    // returns the OLDEST conversations first (seen in prod: 2024 chats on top).
     const r = await getConversationList(auth, {
-      direction: page === 0 ? 'latest' : 'older',
+      direction: 'older',
       type: 'all',
       page_size: 25,
-      next_timestamp_nano: cursor ?? undefined,
+      next_timestamp_nano: cursor ?? nowNano(),
     })
     list.push(...(r.conversations ?? []))
     const next = r.page_result?.next_cursor?.next_message_time_nano
