@@ -139,3 +139,8 @@ The warnings don't block sending.
 | `/settings` | quick replies, notifications (placeholder), language, log out |
 
 If you're signed out, protected routes send you to `/login` and back to the original URL (query string included) once you sign in.
+
+
+## Shopee push key
+
+Shopee signs webhook pushes with the **Live Push Partner Key** (Console → Push Mechanism → Set Push → Generate), not the API partner key. Set it as `SHOPEE_PUSH_PARTNER_KEY` in Vercel. If unset, `SHOPEE_PARTNER_KEY` is used.
