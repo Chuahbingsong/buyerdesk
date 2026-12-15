@@ -36,6 +36,8 @@ export async function callApi(fn, action, body = {}) {
 
 export const chatApi = {
   sync: (full = false) => callApi('chat', 'sync', { full }),
+  open: ({ platform, shopId, buyerId, buyerName }) =>
+    callApi('chat', 'open', { platform, shop_id: shopId, buyer_id: buyerId, buyer_name: buyerName }),
   messages: (conversationUuid, beforeMessageId) =>
     callApi('chat', 'messages', {
       conversation_uuid: conversationUuid,

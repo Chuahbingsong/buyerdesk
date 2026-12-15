@@ -6,6 +6,7 @@ import { createTokenCache } from './mystorehub.js'
 import { CONVERSATION_COLS, MESSAGE_COLS, applyLastMessage } from './db.js'
 import { getOneConversation, isFromShop, mapConversation, mapMessage, parseContent, verifyPushSignature } from './shopee.js'
 import { notifyNewMessage } from './notify.js'
+import { claimPlaceholder } from './shopeeChat.js'
 
 // Shopee push: only code 10 (Webchat) is handled. Must answer 200 fast
 // (target < 2 s); the only outbound API call allowed is get_one_conversation
@@ -57,11 +58,24 @@ async function ensureConversation(admin, { shopId, msg }) {
 
   // Unknown conversation. Start from what the push tells us…
   const fromShop = isFromShop(msg, shopId)
+  const pushBuyerId = String((fromShop ? msg.to_id : msg.from_id) ?? '') || null
+
+  // A buyer opened from MyStore Hub before chatting has a placeholder row: claim it.
+  try {
+    const claimedId = await claimPlaceholder(admin, { shopId, buyerId: pushBuyerId, conversationId })
+    if (claimedId) {
+      const { data: claimed } = await admin.from('conversations').select(CONVERSATION_COLS).eq('id', claimedId).maybeSingle()
+      if (claimed) return claimed
+    }
+  } catch (err) {
+    console.warn('[webhook] placeholder claim skipped:', String(err?.message ?? err).slice(0, 100))
+  }
+
   const row = {
     platform: 'shopee',
     shop_id: shopId,
     conversation_id: conversationId,
-    buyer_id: String((fromShop ? msg.to_id : msg.from_id) ?? '') || null,
+    buyer_id: pushBuyerId,
     buyer_name: (fromShop ? msg.to_user_name : msg.from_user_name) ?? null,
   }
   // …and enrich with get_one_conversation (avatar, canonical buyer id) within budget.

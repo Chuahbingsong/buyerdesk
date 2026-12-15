@@ -1,6 +1,6 @@
 import crypto from 'crypto'
 import { HttpError } from './http.js'
-import { MESSAGE_COLS, applyLastMessage, isUuid } from './db.js'
+import { CONVERSATION_COLS, MESSAGE_COLS, applyLastMessage, isUuid } from './db.js'
 import {
   getConversationList,
   getMessage,
@@ -21,6 +21,57 @@ const SELLER_STREAK = 5
 async function shopAuth(tokens, shopId) {
   const { access_token } = await tokens.get('shopee', shopId)
   return { shopId: String(shopId), accessToken: access_token }
+}
+
+// ---------- placeholder conversations ----------
+// A buyer who has never chatted has no Shopee conversation_id yet. Opening them
+// from MyStore Hub creates a placeholder row (conversation_id 'new:<buyer_id>')
+// so the chat page can open and send (send_message only needs to_id). The first
+// real conversation_id seen for that buyer (send reply, webhook or sync) is
+// written onto the placeholder, so the open chat page keeps its id.
+
+export const PLACEHOLDER_PREFIX = 'new:'
+export const isPlaceholder = (conv) => String(conv?.conversation_id ?? '').startsWith(PLACEHOLDER_PREFIX)
+
+const REAL_FIELDS = ['buyer_name', 'buyer_avatar', 'last_message_text', 'last_message_at', 'last_message_from', 'unread_count']
+
+/**
+ * Turns the placeholder for (shop, buyer) into the real conversation. If a row
+ * with the real id already exists, its messages move onto the placeholder and
+ * it is dropped. Returns the placeholder's id, or null when there is none.
+ */
+export async function claimPlaceholder(admin, { shopId, buyerId, conversationId }) {
+  if (!buyerId || !conversationId) return null
+  const shop = String(shopId)
+  const { data: ph, error } = await admin
+    .from('conversations')
+    .select('id')
+    .eq('platform', 'shopee')
+    .eq('shop_id', shop)
+    .eq('conversation_id', `${PLACEHOLDER_PREFIX}${buyerId}`)
+    .maybeSingle()
+  if (error) throw new Error(`placeholder lookup failed: ${error.code}`)
+  if (!ph) return null
+
+  const patch = { conversation_id: String(conversationId) }
+  const { data: real, error: realErr } = await admin
+    .from('conversations')
+    .select(CONVERSATION_COLS)
+    .eq('platform', 'shopee')
+    .eq('shop_id', shop)
+    .eq('conversation_id', String(conversationId))
+    .maybeSingle()
+  if (realErr) throw new Error(`real conversation lookup failed: ${realErr.code}`)
+  if (real) {
+    for (const k of REAL_FIELDS) if (real[k] != null) patch[k] = real[k]
+    const { error: moveErr } = await admin.from('messages').update({ conversation_uuid: ph.id }).eq('conversation_uuid', real.id)
+    if (moveErr) throw new Error(`message move failed: ${moveErr.code}`)
+    const { error: delErr } = await admin.from('conversations').delete().eq('id', real.id)
+    if (delErr) throw new Error(`duplicate delete failed: ${delErr.code}`)
+  }
+  const { error: updErr } = await admin.from('conversations').update(patch).eq('id', ph.id)
+  if (updErr) throw new Error(`placeholder claim failed: ${updErr.code}`)
+  return ph.id
 }
 
 function requireShopee(conv) {
@@ -76,6 +127,21 @@ async function syncShop({ admin, tokens, shopId, full }) {
     .in('conversation_id', rows.map((r) => r.conversation_id))
   if (exErr) throw new Error(`existing lookup failed: ${exErr.code}`)
   const prev = new Map(existing.map((e) => [e.conversation_id, e]))
+
+  // New conversations whose buyer was opened from MyStore Hub before chatting.
+  const { data: placeholders } = await admin
+    .from('conversations')
+    .select('buyer_id')
+    .eq('platform', 'shopee')
+    .eq('shop_id', String(shopId))
+    .like('conversation_id', `${PLACEHOLDER_PREFIX}%`)
+  const waiting = new Set((placeholders ?? []).map((p) => p.buyer_id))
+  for (const r of rows) {
+    if (prev.has(r.conversation_id) || !waiting.has(r.buyer_id)) continue
+    await claimPlaceholder(admin, { shopId, buyerId: r.buyer_id, conversationId: r.conversation_id })
+    waiting.delete(r.buyer_id)
+  }
+
   const toWrite = rows.filter((r) => changed(r, prev.get(r.conversation_id)))
 
   if (toWrite.length) {
@@ -112,6 +178,7 @@ export async function syncShopee({ admin, tokens, full }) {
 
 export async function backfillMessages({ admin, tokens, conv, before }) {
   requireShopee(conv)
+  if (isPlaceholder(conv)) return { messages: [], next_offset: null, has_more: false }
   const auth = await shopAuth(tokens, conv.shop_id)
   const r = await getMessage(auth, { conversation_id: conv.conversation_id, offset: before || undefined, page_size: 50 })
   const raw = r.messages ?? []
@@ -243,6 +310,14 @@ async function deliver({ admin, tokens, conv, clientId, messageType, content, te
   if (updErr) throw new Error(`sent update failed: ${updErr.code}`)
 
   await applyLastMessage(admin, conv, row)
+  if (isPlaceholder(conv) && sent.conversation_id != null) {
+    try {
+      await claimPlaceholder(admin, { shopId: conv.shop_id, buyerId: conv.buyer_id, conversationId: sent.conversation_id })
+    } catch (err) {
+      // The webhook or the next sync claims it instead.
+      console.warn('[send] placeholder claim skipped:', String(err?.message ?? err).slice(0, 100))
+    }
+  }
   return { message: row, warnings }
 }
 
@@ -280,6 +355,7 @@ export async function sendImage({ admin, tokens, conv, clientId, file }) {
 
 export async function markRead({ admin, tokens, conv }) {
   requireShopee(conv)
+  if (isPlaceholder(conv)) return { ok: true, last_read_message_id: null }
   const { data: lastBuyer } = await admin
     .from('messages')
     .select('message_id')
@@ -302,3 +378,106 @@ export async function markRead({ admin, tokens, conv }) {
   return { ok: true, last_read_message_id: lastId ?? null }
 }
 
+
+// ---------- open from MyStore Hub ----------
+
+const OPEN_SEARCH_PAGES = 12 // 300 newest conversations
+const OPEN_SEARCH_BUDGET_MS = 8000
+
+async function findByBuyer(admin, shopId, buyerId) {
+  const { data, error } = await admin
+    .from('conversations')
+    .select(CONVERSATION_COLS)
+    .eq('platform', 'shopee')
+    .eq('shop_id', shopId)
+    .eq('buyer_id', buyerId)
+    .order('last_message_at', { ascending: false, nullsFirst: false })
+    .limit(5)
+  if (error) throw new Error(`buyer lookup failed: ${error.code}`)
+  return { real: data.find((c) => !isPlaceholder(c)) ?? null, placeholder: data.find(isPlaceholder) ?? null }
+}
+
+/** Walks Shopee's conversation list (newest first) looking for this buyer. */
+async function searchShopeeForBuyer(tokens, shopId, buyerId) {
+  const auth = await shopAuth(tokens, shopId)
+  const deadline = Date.now() + OPEN_SEARCH_BUDGET_MS
+  let cursor = null
+  for (let page = 0; page < OPEN_SEARCH_PAGES && Date.now() < deadline; page++) {
+    const r = await getConversationList(auth, {
+      direction: 'older',
+      type: 'all',
+      page_size: 25,
+      next_timestamp_nano: cursor ?? nowNano(),
+    })
+    const hit = (r.conversations ?? []).find((c) => c?.to_id != null && String(c.to_id) === buyerId)
+    if (hit) return mapConversation(hit, shopId)
+    const next = r.page_result?.next_cursor?.next_message_time_nano
+    if (!r.page_result?.more || !next || String(next) === String(cursor)) break
+    cursor = next
+  }
+  return null
+}
+
+/**
+ * Deep link from MyStore Hub's order page. Returns the conversation to open:
+ * the stored one, one found further back in Shopee's list, or a placeholder
+ * for a buyer who has never chatted (the first message starts the chat).
+ */
+export async function openBuyerChat({ admin, tokens, platform, shopId, buyerId, buyerName }) {
+  if (platform !== 'shopee') throw new HttpError(400, `Platform ${platform} not supported yet`, { code: 'unsupported_platform' })
+  const shop = String(shopId ?? '').trim()
+  const buyer = String(buyerId ?? '').trim()
+  if (!shop || !/^\d+$/.test(buyer)) throw new HttpError(400, 'shop_id and buyer_id required', { code: 'missing_params' })
+
+  const { data: shopRow, error: shopErr } = await admin
+    .from('shops')
+    .select('shop_id')
+    .eq('platform', 'shopee')
+    .eq('shop_id', shop)
+    .maybeSingle()
+  if (shopErr) throw new Error(`shop lookup failed: ${shopErr.code}`)
+  if (!shopRow) throw new HttpError(404, 'Shop not set up in Buyerdesk', { code: 'unknown_shop' })
+
+  const { real, placeholder } = await findByBuyer(admin, shop, buyer)
+  if (real) return { conversation_uuid: real.id, source: 'stored' }
+
+  let found = null
+  try {
+    found = await searchShopeeForBuyer(tokens, shop, buyer)
+  } catch (err) {
+    console.warn('[open] shopee search skipped:', String(err?.code ?? err?.status ?? 'error'))
+  }
+  if (found) {
+    if (placeholder) {
+      const id = await claimPlaceholder(admin, { shopId: shop, buyerId: buyer, conversationId: found.conversation_id })
+      const { error } = await admin.from('conversations').update(found).eq('id', id)
+      if (error) throw new Error(`conversation update failed: ${error.code}`)
+      return { conversation_uuid: id, source: 'shopee' }
+    }
+    const { data, error } = await admin
+      .from('conversations')
+      .upsert(found, { onConflict: 'platform,shop_id,conversation_id' })
+      .select('id')
+      .single()
+    if (error) throw new Error(`conversation upsert failed: ${error.code}`)
+    return { conversation_uuid: data.id, source: 'shopee' }
+  }
+
+  if (placeholder) return { conversation_uuid: placeholder.id, source: 'new' }
+  const { data, error } = await admin
+    .from('conversations')
+    .upsert(
+      {
+        platform: 'shopee',
+        shop_id: shop,
+        conversation_id: `${PLACEHOLDER_PREFIX}${buyer}`,
+        buyer_id: buyer,
+        buyer_name: String(buyerName ?? '').trim() || null,
+      },
+      { onConflict: 'platform,shop_id,conversation_id' },
+    )
+    .select('id')
+    .single()
+  if (error) throw new Error(`placeholder create failed: ${error.code}`)
+  return { conversation_uuid: data.id, source: 'new' }
+}

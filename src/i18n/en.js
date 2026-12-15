@@ -78,7 +78,10 @@ export default {
   deepLink: {
     finding: 'Finding chat…',
     notFound: 'No chat yet with this buyer',
-    notFoundHint: 'Buyerdesk has not received any message from {{name}} yet.',
+    notFoundHint: 'MyStore Hub did not send a buyer ID for {{name}}, so a new chat cannot be started here.',
+    unsupported: "{{platform}} chat isn't connected to Buyerdesk",
+    unsupportedHint: 'Reply to this buyer in the {{platform}} Seller Center app for now.',
+    unknownShop: "This shop isn't set up in Buyerdesk yet",
     missingParams: 'Link is missing platform / shop_id / buyer details.',
     toInbox: 'Go to inbox',
   },

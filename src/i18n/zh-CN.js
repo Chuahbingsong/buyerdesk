@@ -78,7 +78,10 @@ export default {
   deepLink: {
     finding: '正在查找聊天…',
     notFound: '尚未与该买家聊天',
-    notFoundHint: 'Buyerdesk 尚未收到 {{name}} 的任何消息。',
+    notFoundHint: 'MyStore Hub 没有提供 {{name}} 的买家 ID，无法在这里开始新聊天。',
+    unsupported: '{{platform}} 聊天尚未接入 Buyerdesk',
+    unsupportedHint: '目前请在 {{platform}} 卖家中心 App 回复这位买家。',
+    unknownShop: '该店铺尚未在 Buyerdesk 设置',
     missingParams: '链接缺少 platform / shop_id / 买家信息。',
     toInbox: '前往收件箱',
   },

@@ -4,13 +4,13 @@ import { parseMultipart, readJsonBody, readRawBody } from './_lib/body.js'
 import { getSupabaseAdmin } from './_lib/supabaseAdmin.js'
 import { createTokenCache } from './_lib/mystorehub.js'
 import { loadConversation } from './_lib/db.js'
-import { backfillMessages, markRead, sendImage, sendText, syncShopee } from './_lib/shopeeChat.js'
+import { backfillMessages, markRead, openBuyerChat, sendImage, sendText, syncShopee } from './_lib/shopeeChat.js'
 
 // Plain Vercel Node functions parse req.body lazily (only when accessed), so the
 // upload action reads the raw multipart stream first and never touches req.body.
 // JSON actions use readJsonBody, which works either way.
 
-// /api/chat?action=sync|messages|send|read|upload — browser calls, user JWT required.
+// /api/chat?action=sync|open|messages|send|read|upload — browser calls, user JWT required.
 const ACTIONS = {
   // body { full?: boolean } — on app open (throttled client-side) and from the Refresh button. Never on an interval.
   sync: {
@@ -18,6 +18,24 @@ const ACTIONS = {
     handler: async (req, res, ctx) => {
       const body = await readJsonBody(req)
       const result = await syncShopee({ ...ctx, full: body.full === true })
+      return json(res, 200, result)
+    },
+  },
+
+  // body { platform, shop_id, buyer_id, buyer_name? } — deep link from MyStore Hub.
+  // Finds the buyer's conversation (stored, or further back in Shopee's list),
+  // or creates a placeholder so a first message can be sent.
+  open: {
+    methods: ['POST'],
+    handler: async (req, res, ctx) => {
+      const body = await readJsonBody(req)
+      const result = await openBuyerChat({
+        ...ctx,
+        platform: body.platform,
+        shopId: body.shop_id,
+        buyerId: body.buyer_id,
+        buyerName: body.buyer_name,
+      })
       return json(res, 200, result)
     },
   },
