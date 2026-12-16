@@ -4,7 +4,7 @@
   "functions": {
     "api/chat.js": { "maxDuration": 60 },
     "api/webhook.js": { "maxDuration": 10 },
-    "api/integrations.js": { "maxDuration": 15 },
+    "api/integrations.js": { "maxDuration": 30 },
     "api/cron.js": { "maxDuration": 60 }
   },
   "rewrites": [

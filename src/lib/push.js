@@ -70,3 +70,8 @@ export async function sendTestPush() {
   const sub = await getSubscription()
   return callApi('integrations', 'push_test', { endpoint: sub?.endpoint ?? null })
 }
+
+/** Settings → "Send morning summary now" → { ok, summary, delivered, failed } */
+export async function sendTestSummary() {
+  return callApi('integrations', 'summary_test', {})
+}

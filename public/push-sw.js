@@ -26,6 +26,11 @@ self.addEventListener('push', (event) => {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close()
   const target = new URL(event.notification.data?.url || '/', self.location.origin).href
+  // Store alerts link to MyStore Hub pages: open those in a new window.
+  if (new URL(target).origin !== self.location.origin) {
+    event.waitUntil(self.clients.openWindow ? self.clients.openWindow(target) : Promise.resolve())
+    return
+  }
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
       for (const client of list) {

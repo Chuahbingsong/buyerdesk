@@ -3,7 +3,7 @@
 ## Prerequisites
 
 - Node 20+ (developed on Node 24)
-- A Supabase project for Buyerdesk, separate from MyStore Hub's, with `supabase/migrations/001_init.sql` and `002_replies_alerts.sql` applied (`001_verify.sql` / `002_verify.sql` check them)
+- A Supabase project for Buyerdesk, separate from MyStore Hub's, with `supabase/migrations/001_init.sql`, `002_replies_alerts.sql` and `003_store_alerts.sql` applied (`001_verify.sql`, `002_verify.sql`, `003_verify.sql` check them)
 - One user created in Supabase → Authentication → Users, with **Allow new users to sign up** turned off. The app has no sign-up screen.
 - For the `/api` functions locally: the Vercel CLI (`npm i -g vercel`), with the folder linked to a Vercel project (`vercel link`)
 
@@ -22,6 +22,10 @@ Copy `.env.example` to `.env.local` and fill it in.
 | `VITE_VAPID_PUBLIC_KEY` | browser | web push; generate with `npx web-push generate-vapid-keys` |
 | `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | server | web push |
 | `CRON_SECRET` | server | schedulers send it as `Authorization: Bearer …` or `?secret=…` |
+| `MYSTOREHUB_SUPABASE_URL` | server | MyStore Hub's Supabase URL (`https://qwpcxgfrmihosliineoo.supabase.co`), read by the store alerts |
+| `MYSTOREHUB_SUPABASE_SERVICE_ROLE_KEY` | server only | MyStore Hub's service-role key. Buyerdesk only reads with it (`api/_lib/mshDb.js`) |
+| `TIKTOK_APP_KEY`, `TIKTOK_APP_SECRET` | server | same values as MyStore Hub's; TikTok stock and returns for the store alerts |
+| `LAZADA_APP_KEY`, `LAZADA_APP_SECRET` | server | same values as MyStore Hub's; Lazada stock for the low-stock alert |
 
 On Vercel, add the same variables under Project → Settings → Environment Variables.
 
@@ -45,8 +49,8 @@ Other scripts:
 api/                    Vercel functions (4 of Hobby's 12), routed by ?action=
   webhook.js            ?platform=shopee|lazada|tiktok  (platform signature, no user JWT)
   chat.js               ?action=sync|messages|send|read|upload  (user JWT)
-  integrations.js       ?action=buyer_orders|push_subscribe|push_unsubscribe|push_test  (user JWT)
-  cron.js               ?action=unreplied|reconcile  (CRON_SECRET)
+  integrations.js       ?action=buyer_orders|push_subscribe|push_unsubscribe|push_test|summary_test  (user JWT)
+  cron.js               ?action=unreplied|store_alerts|reconcile  (CRON_SECRET)
   _lib/                 shared helpers; the _ prefix keeps them from being deployed as functions
 src/
   pages/                LoginPage, InboxPage (3 columns), DeepLinkPage (/c), SettingsPage
@@ -91,7 +95,21 @@ Vercel Hobby cron runs at most once a day, so use an external scheduler, for exa
 
 Needs `VITE_VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` and `CRON_SECRET` in Vercel. Changing `VITE_VAPID_PUBLIC_KEY` later means turning push off and on again on every device.
 
-## Shopee chat
+## Store alerts (web push)
+
+Moved here from MyStore Hub. Each alert has an on/off switch in Settings → **Store alerts** (`app_settings`, from `003_store_alerts.sql`). They go to every device that has push turned on.
+
+| Alert | Source | Notes |
+| --- | --- | --- |
+| Low stock | Shopee: MyStore Hub `products` (its own sync keeps stock fresh). Lazada + TikTok: Buyerdesk reads stock once an hour into `stock_levels` | Default 5 or less. One push per shop; each item alerts once, and again only after it goes back above the level |
+| Morning summary | MyStore Hub `todays_actionable_orders()` and `orders`, plus Buyerdesk's Shopee inbox | Default 08:00 Malaysia time; sends within 4 hours of the chosen hour, once a day. **Send morning summary now** sends one without using up today's |
+| Returns and refunds | Shopee + Lazada: MyStore Hub `orders` status. TikTok: Return/Refund API (last 24 h) | Shopee doesn't say return vs refund; Lazada reports returns only. The first run marks existing returns silently |
+| Bad reviews | Shopee `product/get_comment`, every 30 min | Default 1–3 stars. Lazada and TikTok apps have no review permission. The first check only sets the starting point |
+
+Buyerdesk never writes to MyStore Hub's database. What was already announced is kept in Buyerdesk's `alert_marks` and `alert_shop_state`.
+
+Schedule `GET https://<your-domain>/api/cron?action=store_alerts&secret=<CRON_SECRET>` every 10 minutes (a second job on cron-job.org, next to `unreplied`). The JSON response shows each shop's result and any error, for example a Lazada token MyStore Hub hasn't refreshed yet or an API field that changed. Push links for stock, returns and reviews open MyStore Hub pages.
+
 
 ### Shopee console setup
 

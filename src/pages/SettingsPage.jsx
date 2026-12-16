@@ -5,6 +5,7 @@ import { ArrowLeft, Loader2, LogOut, Pencil, Plus, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import NotificationSettings from '@/components/settings/NotificationSettings'
+import StoreAlertSettings from '@/components/settings/StoreAlertSettings'
 import QuickReplyDialog from '@/components/settings/QuickReplyDialog'
 import { useQuickReplies } from '@/hooks/useQuickReplies'
 import { useAuth } from '@/lib/auth'
@@ -111,6 +112,10 @@ export default function SettingsPage() {
 
         <Section title={t('settings.notifications')}>
           <NotificationSettings />
+        </Section>
+
+        <Section title={t('settings.storeAlerts')}>
+          <StoreAlertSettings />
         </Section>
 
         <Section title={t('settings.language')}>

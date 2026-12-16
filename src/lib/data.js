@@ -165,6 +165,18 @@ export async function deleteQuickReply(id) {
 // ---------- alert settings (002_replies_alerts.sql) ----------
 
 export const ALERT_SETTINGS_COLUMNS = 'unreplied_alert_enabled, unreplied_alert_minutes'
+// Store alerts (003_store_alerts.sql), same app_settings row.
+export const STORE_ALERT_COLUMNS =
+  'low_stock_enabled, low_stock_threshold, morning_summary_enabled, morning_summary_hour, returns_enabled, bad_reviews_enabled, bad_review_max_stars'
+export const STORE_ALERT_DEFAULTS = {
+  low_stock_enabled: true,
+  low_stock_threshold: 5,
+  morning_summary_enabled: true,
+  morning_summary_hour: 8,
+  returns_enabled: true,
+  bad_reviews_enabled: true,
+  bad_review_max_stars: 3,
+}
 
 export async function fetchAlertSettings() {
   const { data, error } = await supabase.from('app_settings').select(ALERT_SETTINGS_COLUMNS).eq('id', 1).maybeSingle()
@@ -177,6 +189,22 @@ export async function saveAlertSettings(patch) {
     .from('app_settings')
     .upsert({ id: 1, ...patch }, { onConflict: 'id' })
     .select(ALERT_SETTINGS_COLUMNS)
+    .single()
+  if (error) throw error
+  return data
+}
+
+export async function fetchStoreAlertSettings() {
+  const { data, error } = await supabase.from('app_settings').select(STORE_ALERT_COLUMNS).eq('id', 1).maybeSingle()
+  if (error) throw error
+  return { ...STORE_ALERT_DEFAULTS, ...(data ?? {}) }
+}
+
+export async function saveStoreAlertSettings(patch) {
+  const { data, error } = await supabase
+    .from('app_settings')
+    .upsert({ id: 1, ...patch }, { onConflict: 'id' })
+    .select(STORE_ALERT_COLUMNS)
     .single()
   if (error) throw error
   return data

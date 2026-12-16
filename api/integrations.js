@@ -5,10 +5,11 @@ import { getSupabaseAdmin } from './_lib/supabaseAdmin.js'
 import { buyerOrders } from './_lib/mystorehub.js'
 import { loadConversation } from './_lib/db.js'
 import { loadSubscriptions, sendToSubscriptions } from './_lib/push.js'
+import { sendTestMorningSummary } from './_lib/storeAlerts.js'
 
 const ORDER_PLATFORMS = new Set(['shopee', 'tiktok']) // what MyStore Hub's buyer_orders supports
 
-// /api/integrations?action=buyer_orders|push_subscribe|push_unsubscribe|push_test — user JWT required.
+// /api/integrations?action=buyer_orders|push_subscribe|push_unsubscribe|push_test|summary_test — user JWT required.
 const ACTIONS = {
   // body { conversation_uuid } — buyer identity is read from the DB, not trusted from the client.
   buyer_orders: {
@@ -102,6 +103,15 @@ const ACTIONS = {
           thisDevice: r.endpoint === body.endpoint,
         })),
       })
+    },
+  },
+  // Settings → "Send morning summary now". Doesn't use up today's summary.
+  summary_test: {
+    methods: ['POST'],
+    handler: async (req, res) => {
+      const r = await sendTestMorningSummary()
+      if (!r.ok) return json(res, 500, { error: 'Summary failed', detail: r.error })
+      return json(res, 200, r)
     },
   },
 }
