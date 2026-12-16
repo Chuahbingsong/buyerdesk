@@ -254,7 +254,14 @@ export default function ChatPane({ conversationId, conversation, shopName, onSho
         )}
       </div>
 
-      <Composer key={conversationId} warnings={warnings} onSendText={sendText} onSendImage={sendImage} />
+      <Composer
+        key={conversationId}
+        conversation={conversation}
+        shopName={shopName}
+        warnings={warnings}
+        onSendText={sendText}
+        onSendImage={sendImage}
+      />
     </div>
   )
 }

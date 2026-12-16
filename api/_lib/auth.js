@@ -38,9 +38,13 @@ export function safeEqual(a, b) {
   return crypto.timingSafeEqual(ha, hb)
 }
 
-/** Vercel Cron sends "Authorization: Bearer <CRON_SECRET>". Returns false after sending 401. */
+/**
+ * Cron auth: "Authorization: Bearer <CRON_SECRET>" (Vercel Cron) or
+ * "?secret=<CRON_SECRET>" (external schedulers). Returns false after sending 401.
+ */
 export function requireCron(req, res) {
-  if (safeEqual(bearer(req) ?? '', process.env.CRON_SECRET)) return true
+  const provided = bearer(req) ?? (typeof req.query?.secret === 'string' ? req.query.secret : '')
+  if (safeEqual(provided, process.env.CRON_SECRET)) return true
   json(res, 401, { error: 'Unauthorized' })
   return false
 }

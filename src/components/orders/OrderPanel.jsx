@@ -1,12 +1,10 @@
-import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ArrowLeft, Loader2, Package, PackageSearch, RefreshCw, Truck } from 'lucide-react'
+import { ArrowLeft, Check, Copy, Loader2, Package, PackageSearch, RefreshCw, Truck } from 'lucide-react'
+import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
-import { integrationsApi } from '@/lib/api'
+import { useBuyerOrders } from '@/hooks/useBuyerOrders'
 import { formatDateTime } from '@/lib/time'
-
-// One fetch per conversation per page load (MyStore Hub is a cross-project call).
-const cache = new Map()
+import { cn } from '@/lib/utils'
 
 function money(amount, currency) {
   if (amount == null) return '—'
@@ -19,10 +17,42 @@ function money(amount, currency) {
   }
 }
 
-function OrderCard({ order: o }) {
-  const { i18n } = useTranslation()
+async function copy(text, t) {
+  try {
+    await navigator.clipboard.writeText(text)
+    toast.success(t('orders.copied'))
+  } catch {
+    toast.error(t('orders.copyFailed'))
+  }
+}
+
+// Tapping a card picks the order that {order_number} / {tracking_number} in
+// quick replies use. The newest order is picked until you tap another.
+function OrderCard({ order: o, selected, showPick, onSelect }) {
+  const { t, i18n } = useTranslation()
   return (
-    <div className="space-y-2 rounded-lg border p-3 text-xs">
+    <div
+      role="button"
+      tabIndex={0}
+      aria-pressed={selected}
+      onClick={onSelect}
+      onKeyDown={(e) => {
+        if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault()
+          onSelect()
+        }
+      }}
+      className={cn(
+        'cursor-pointer space-y-2 rounded-lg border p-3 text-xs outline-none transition-colors focus-visible:ring-1 focus-visible:ring-ring',
+        selected ? 'border-primary bg-primary/5' : 'hover:bg-accent/50',
+      )}
+    >
+      {showPick && selected && (
+        <p className="flex items-center gap-1 text-[10px] font-medium text-primary">
+          <Check className="h-3 w-3" />
+          {t('orders.usedInReplies')}
+        </p>
+      )}
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <p className="truncate font-mono font-semibold">{o.order_number}</p>
@@ -50,17 +80,32 @@ function OrderCard({ order: o }) {
         ))}
       </ul>
 
-      <div className="flex items-center justify-between border-t pt-2">
+      <div className="flex items-center justify-between gap-2 border-t pt-2">
         <span className="flex min-w-0 items-center gap-1 text-muted-foreground">
-          {o.tracking_number && (
+          <Truck className="h-3.5 w-3.5 shrink-0" />
+          {o.tracking_number ? (
             <>
-              <Truck className="h-3.5 w-3.5 shrink-0" />
               <span className="truncate font-mono">{o.tracking_number}</span>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  copy(o.tracking_number, t)
+                }}
+                className="shrink-0 rounded p-0.5 hover:bg-muted"
+                aria-label={t('orders.copyTracking')}
+                title={t('orders.copyTracking')}
+              >
+                <Copy className="h-3.5 w-3.5" />
+              </button>
             </>
+          ) : (
+            <span className="truncate">{t('orders.noTracking')}</span>
           )}
         </span>
         <span className="shrink-0 font-semibold">{money(o.total_amount, o.currency)}</span>
       </div>
+      {o.shipping_method && <p className="truncate text-muted-foreground">{o.shipping_method}</p>}
     </div>
   )
 }
@@ -68,28 +113,7 @@ function OrderCard({ order: o }) {
 export default function OrderPanel({ conversation, shopName, onBack }) {
   const { t } = useTranslation()
   const id = conversation?.id
-  const [state, setState] = useState({ orders: null, loading: false, error: null })
-
-  const load = useCallback(
-    async (force = false) => {
-      if (!id) return
-      if (!force && cache.has(id)) return setState({ orders: cache.get(id), loading: false, error: null })
-      setState((s) => ({ ...s, loading: true, error: null }))
-      try {
-        const r = await integrationsApi.buyerOrders(id)
-        cache.set(id, r.orders ?? [])
-        setState({ orders: r.orders ?? [], loading: false, error: null })
-      } catch (err) {
-        setState({ orders: null, loading: false, error: err })
-      }
-    },
-    [id],
-  )
-
-  useEffect(() => {
-    setState({ orders: null, loading: false, error: null })
-    load()
-  }, [load])
+  const state = useBuyerOrders(id)
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-card">
@@ -100,7 +124,7 @@ export default function OrderPanel({ conversation, shopName, onBack }) {
           </Button>
           <h2 className="flex-1 text-sm font-semibold">{t('orders.title')}</h2>
           {id && (
-            <Button variant="ghost" size="icon" onClick={() => load(true)} disabled={state.loading} aria-label={t('inbox.refresh')}>
+            <Button variant="ghost" size="icon" onClick={state.reload} disabled={state.loading} aria-label={t('inbox.refresh')}>
               <RefreshCw className={state.loading ? 'animate-spin' : ''} />
             </Button>
           )}
@@ -131,14 +155,22 @@ export default function OrderPanel({ conversation, shopName, onBack }) {
         ) : state.error ? (
           <div className="space-y-2 text-center">
             <p className="text-sm text-destructive">{t('orders.loadFailed')}</p>
-            <Button variant="outline" size="sm" onClick={() => load(true)}>
+            <Button variant="outline" size="sm" onClick={state.reload}>
               {t('common.retry')}
             </Button>
           </div>
         ) : state.orders?.length === 0 ? (
           <p className="p-6 text-center text-sm text-muted-foreground">{t('orders.none')}</p>
         ) : (
-          state.orders?.map((o) => <OrderCard key={o.order_number} order={o} />)
+          state.orders?.map((o) => (
+            <OrderCard
+              key={o.order_number}
+              order={o}
+              selected={state.current?.order_number === o.order_number}
+              showPick={state.orders.length > 1}
+              onSelect={() => state.select(o.order_number)}
+            />
+          ))
         )}
       </div>
     </div>

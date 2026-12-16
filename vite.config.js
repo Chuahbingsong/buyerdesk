@@ -36,7 +36,8 @@ export default defineConfig({
         runtimeCaching: [
           { urlPattern: ({ url }) => url.pathname.startsWith('/api/'), handler: 'NetworkOnly' },
         ],
-        // TODO(push): importScripts: ['/push-sw.js'] once web push handlers exist.
+        // Push + notification-click handlers (public/push-sw.js, served at the site root).
+        importScripts: ['/push-sw.js'],
       },
     }),
   ],

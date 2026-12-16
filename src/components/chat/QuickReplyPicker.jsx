@@ -1,12 +1,14 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { Loader2, Zap } from 'lucide-react'
+import { Loader2, Settings2, Zap } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { useQuickReplies } from '@/hooks/useQuickReplies'
 
-export default function QuickReplyPicker({ onPick, disabled }) {
+/** preview(body) → text shown under each title (placeholders filled where known). */
+export default function QuickReplyPicker({ onPick, preview = (b) => b, disabled }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -61,12 +63,21 @@ export default function QuickReplyPicker({ onPick, disabled }) {
                         {r.lang}
                       </span>
                     </div>
-                    <p className="line-clamp-2 text-xs text-muted-foreground">{r.body}</p>
+                    <p className="line-clamp-2 whitespace-pre-wrap text-xs text-muted-foreground">{preview(r.body)}</p>
                   </button>
                 ))}
               </div>
             ))
           )}
+        </div>
+        <div className="border-t p-1">
+          <Link
+            to="/settings"
+            className="flex items-center gap-2 rounded-md px-2 py-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+          >
+            <Settings2 className="h-3.5 w-3.5" />
+            {t('chat.manageQuickReplies')}
+          </Link>
         </div>
       </PopoverContent>
     </Popover>

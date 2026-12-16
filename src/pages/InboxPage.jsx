@@ -30,7 +30,10 @@ export default function InboxPage() {
   const activeId = match?.params.conversationId ?? null
 
   const [scope, setScope] = useState({})
-  const [tab, setTab] = useState('all')
+  // A push for several waiting chats opens /?tab=unreplied.
+  const [tab, setTab] = useState(() =>
+    new URLSearchParams(window.location.search).get('tab') === 'unreplied' ? 'unreplied' : 'all',
+  )
   const [searchInput, setSearchInput] = useState('')
   const search = useDebounced(searchInput, 300)
   const filter = useMemo(() => ({ ...scope, tab, search }), [scope, tab, search])

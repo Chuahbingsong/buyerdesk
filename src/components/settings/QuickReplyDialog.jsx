@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -6,6 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
+import { QUICK_REPLY_VARS } from '@/lib/quickReplyVars'
 
 const LANGS = ['en', 'zh', 'ms']
 const BLANK = { group_name: 'General', title: '', body: '', lang: 'en' }
@@ -21,6 +22,21 @@ export default function QuickReplyDialog({ initial, groups, onClose, onSave }) {
   }, [initial])
 
   const set = (key) => (e) => setValues((v) => ({ ...v, [key]: e.target.value }))
+
+  // Insert {placeholder} at the cursor in the message box.
+  const bodyRef = useRef(null)
+  const insertVar = (name) => {
+    const el = bodyRef.current
+    const token = `{${name}}`
+    const start = el?.selectionStart ?? values.body.length
+    const end = el?.selectionEnd ?? values.body.length
+    setValues((v) => ({ ...v, body: v.body.slice(0, start) + token + v.body.slice(end) }))
+    requestAnimationFrame(() => {
+      if (!el) return
+      el.focus()
+      el.selectionStart = el.selectionEnd = start + token.length
+    })
+  }
 
   const submit = async (e) => {
     e.preventDefault()
@@ -77,7 +93,20 @@ export default function QuickReplyDialog({ initial, groups, onClose, onSave }) {
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="qr-body">{t('settings.body')}</Label>
-            <Textarea id="qr-body" required rows={5} value={values.body} onChange={set('body')} />
+            <Textarea id="qr-body" ref={bodyRef} required rows={5} value={values.body} onChange={set('body')} />
+            <div className="flex flex-wrap gap-1.5">
+              {QUICK_REPLY_VARS.map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  onClick={() => insertVar(v)}
+                  className="rounded-md border bg-muted/50 px-2 py-0.5 font-mono text-[11px] hover:bg-accent"
+                >
+                  {`{${v}}`}
+                </button>
+              ))}
+            </div>
+            <p className="text-xs text-muted-foreground">{t('settings.placeholdersHint')}</p>
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>

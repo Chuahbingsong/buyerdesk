@@ -161,3 +161,23 @@ export async function deleteQuickReply(id) {
   const { error } = await supabase.from('quick_replies').delete().eq('id', id)
   if (error) throw error
 }
+
+// ---------- alert settings (002_replies_alerts.sql) ----------
+
+export const ALERT_SETTINGS_COLUMNS = 'unreplied_alert_enabled, unreplied_alert_minutes'
+
+export async function fetchAlertSettings() {
+  const { data, error } = await supabase.from('app_settings').select(ALERT_SETTINGS_COLUMNS).eq('id', 1).maybeSingle()
+  if (error) throw error
+  return data ?? { unreplied_alert_enabled: true, unreplied_alert_minutes: 15 }
+}
+
+export async function saveAlertSettings(patch) {
+  const { data, error } = await supabase
+    .from('app_settings')
+    .upsert({ id: 1, ...patch }, { onConflict: 'id' })
+    .select(ALERT_SETTINGS_COLUMNS)
+    .single()
+  if (error) throw error
+  return data
+}

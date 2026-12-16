@@ -1,10 +1,16 @@
-import { dispatch, notImplemented } from './_lib/http.js'
+import { dispatch, json, notImplemented } from './_lib/http.js'
 import { requireCron } from './_lib/auth.js'
+import { notifyUnreplied } from './_lib/notify.js'
 
-// /api/cron?action=reconcile — invoked by Vercel Cron (GET, Bearer CRON_SECRET).
-// Not scheduled yet: add a "crons" entry to vercel.json once implemented
-// (Hobby plan: at most once per day).
+// /api/cron?action=… — called by a scheduler with "Authorization: Bearer <CRON_SECRET>"
+// or "?secret=<CRON_SECRET>". Vercel Hobby cron runs at most once a day, so
+// `unreplied` is called every 5 minutes by an external scheduler (cron-job.org,
+// see docs/SETUP.md).
 const ACTIONS = {
+  unreplied: {
+    methods: ['GET', 'POST'],
+    handler: async (req, res) => json(res, 200, await notifyUnreplied()),
+  },
   reconcile: {
     methods: ['GET', 'POST'],
     handler: (req, res) =>
