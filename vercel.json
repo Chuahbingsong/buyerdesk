@@ -1,6 +1,9 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "regions": ["sin1"],
+  "crons": [
+    { "path": "/api/cron?action=morning_summary", "schedule": "0 0 * * *" }
+  ],
   "functions": {
     "api/chat.js": { "maxDuration": 60 },
     "api/webhook.js": { "maxDuration": 10 },

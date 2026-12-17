@@ -115,20 +115,6 @@ export default function StoreAlertSettings() {
           aria-label={t('storeAlerts.summary')}
         />
       </Row>
-      <Row title={t('storeAlerts.summaryTime')}>
-        <select
-          className={SELECT}
-          value={s.morning_summary_hour}
-          disabled={!s.morning_summary_enabled}
-          onChange={(e) => save({ morning_summary_hour: Number(e.target.value) })}
-        >
-          {Array.from({ length: 24 }, (_, h) => (
-            <option key={h} value={h}>
-              {`${String(h).padStart(2, '0')}:00`}
-            </option>
-          ))}
-        </select>
-      </Row>
       <Button variant="outline" size="sm" onClick={testSummary} disabled={sending}>
         {sending ? <Loader2 className="animate-spin" /> : <Sunrise />}
         {t('storeAlerts.sendSummary')}

@@ -546,13 +546,16 @@ export async function sendTestMorningSummary() {
   return { ok: !r.error, summary, ...r }
 }
 
-/** Once per Malaysia day, from the chosen hour until 4 hours later (a late run still sends that morning). */
-async function morningSummary(settings, stores, tokens) {
+/**
+ * Once per Malaysia day, from the chosen hour until 4 hours later (a late run still sends that morning).
+ * anyHour: the daily Vercel cron (runMorningSummaryOnly) fires once a day at a fixed time, so it skips the hour check.
+ */
+async function morningSummary(settings, stores, tokens, { anyHour = false } = {}) {
   if (!settings.morning_summary_enabled) return { skipped: 'off' }
   const today = klDate()
   const hour = klHour()
   const start = Number(settings.morning_summary_hour)
-  if (hour < start || hour >= start + 4) return { skipped: 'not-time' }
+  if (!anyHour && (hour < start || hour >= start + 4)) return { skipped: 'not-time' }
   if (settings.last_summary_date === today) return { skipped: 'sent-today' }
 
   const { data: claimed, error } = await getSupabaseAdmin()
@@ -570,6 +573,18 @@ async function morningSummary(settings, stores, tokens) {
 }
 
 /* ---------------------------------- Run ---------------------------------- */
+
+/**
+ * Cron: /api/cron?action=morning_summary, once a day from Vercel Cron (vercel.json,
+ * 00:00 UTC = 8 AM Malaysia time). Sends only the morning summary, still once per day.
+ */
+export async function runMorningSummaryOnly() {
+  if (!mshConfigured()) return { skipped: 'mystorehub-db-not-configured' }
+  const settings = await loadStoreAlertSettings()
+  const out = {}
+  await step(out, 'morning_summary', async () => morningSummary(settings, await loadStores(), createTokenCache(), { anyHour: true }))
+  return out
+}
 
 async function step(out, key, fn) {
   try {
