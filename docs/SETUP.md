@@ -185,7 +185,7 @@ The warnings don't block sending.
 | `/login` | email/password sign-in |
 | `/` | inbox, no chat selected (`/?tab=unreplied` opens the Unreplied tab) |
 | `/chat/:id` | inbox with that chat open |
-| `/c?platform=&shop_id=&buyer_id=&buyer_name=` | deep link from MyStore Hub: matches on (platform, shop_id, buyer_id), falls back to buyer_name, and shows "No chat yet with this buyer" if neither finds a chat |
+| `/c?platform=&shop_id=&buyer_id=&buyer_name=&order_sn=` | deep link from MyStore Hub: matches on (platform, shop_id, buyer_id), falls back to buyer_name. For Shopee, if neither finds a stored chat it calls `/api/chat?action=open_buyer`, which looks up the buyer ID from `order_sn` when missing and searches the shop's newest 500 Shopee chats; if there is still none, the page offers a box to send the first message (`/api/chat?action=start`), which makes Shopee create the chat |
 | `/settings` | quick replies, notifications (this device + unreplied alert), language, log out |
 
 If you're signed out, protected routes send you to `/login` and back to the original URL (query string included) once you sign in.
