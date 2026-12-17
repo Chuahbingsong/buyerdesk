@@ -4,6 +4,7 @@ import { AlertCircle, Loader2, Package, ReceiptText, RotateCw, TicketPercent } f
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { formatClock } from '@/lib/time'
 import { cn } from '@/lib/utils'
+import { shopeeStickerUrl } from '@/lib/shopeeStickers'
 
 // Images stay on the platform CDN; only URLs are stored in content.
 export function messageImageUrl(m) {
@@ -104,6 +105,21 @@ function VoucherCard({ content, t }) {
   )
 }
 
+function StickerImage({ url, label }) {
+  const [broken, setBroken] = useState(false)
+  if (broken) return <p className="text-sm italic opacity-70">[{label}]</p>
+  return (
+    <img
+      src={url}
+      alt={label}
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      onError={() => setBroken(true)}
+      className="h-24 w-24 object-contain"
+    />
+  )
+}
+
 function MessageBubble({ message: m, platform, onRetry }) {
   const { t, i18n } = useTranslation()
 
@@ -127,10 +143,12 @@ function MessageBubble({ message: m, platform, onRetry }) {
     bare = true
     body = <ImageThumb thumb={c.thumb_url ?? messageImageUrl(m)} full={c.url ?? c.image_url ?? messageImageUrl(m)} />
   } else if (type === 'sticker') {
-    const url = c.url ?? c.sticker_url ?? c.image_url
+    // Shopee sends only the ids; the picture is on Shopee's sticker CDN.
+    const url =
+      c.url ?? c.sticker_url ?? c.image_url ?? (platform === 'shopee' ? shopeeStickerUrl(c.sticker_package_id, c.sticker_id, c.region) : null)
     bare = Boolean(url)
     body = url ? (
-      <img src={url} alt="" referrerPolicy="no-referrer" className="h-24 w-24 object-contain" />
+      <StickerImage url={url} label={t('chat.sticker')} />
     ) : (
       <p className="text-sm italic opacity-70">[{t('chat.sticker')}]</p>
     )

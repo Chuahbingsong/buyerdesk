@@ -1,12 +1,13 @@
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { AlertTriangle, ImagePlus, Package, Plus, ReceiptText, SendHorizontal, TicketPercent } from 'lucide-react'
+import { AlertTriangle, ImagePlus, Package, Plus, ReceiptText, SendHorizontal, Smile, TicketPercent } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { cn } from '@/lib/utils'
 import QuickReplyPicker from './QuickReplyPicker'
 import CardPicker from './CardPicker'
+import StickerPicker from './StickerPicker'
 import { prepareImage } from '@/lib/imageResize'
 import { getBuyerOrder, loadBuyerOrders, useBuyerOrders } from '@/hooks/useBuyerOrders'
 import { fillQuickReply, needsOrder } from '@/lib/quickReplyVars'
@@ -26,6 +27,7 @@ export default function Composer({ conversation, shopName, warnings = [], onSend
   const [text, setText] = useState('')
   const [menuOpen, setMenuOpen] = useState(false)
   const [cardTab, setCardTab] = useState(null) // 'orders' | 'products' | 'vouchers' | null
+  const [stickersOpen, setStickersOpen] = useState(false)
   const textareaRef = useRef(null)
   const fileRef = useRef(null)
 
@@ -116,6 +118,11 @@ export default function Composer({ conversation, shopName, warnings = [], onSend
     if (!canSendCards) return toast.error(t('attach.shopeeOnly'))
     setCardTab(tab)
   }
+  const openStickers = () => {
+    setMenuOpen(false)
+    if (!canSendCards) return toast.error(t('attach.shopeeOnly'))
+    setStickersOpen(true)
+  }
   const menuItem = (Icon, label, onClick) => (
     <button
       type="button"
@@ -155,6 +162,7 @@ export default function Composer({ conversation, shopName, warnings = [], onSend
             {menuItem(ReceiptText, t('attach.order'), () => openCards('orders'))}
             {menuItem(Package, t('attach.product'), () => openCards('products'))}
             {menuItem(TicketPercent, t('attach.voucher'), () => openCards('vouchers'))}
+            {menuItem(Smile, t('attach.sticker'), openStickers)}
           </PopoverContent>
         </Popover>
         <Button
@@ -208,6 +216,7 @@ export default function Composer({ conversation, shopName, warnings = [], onSend
         onClose={() => setCardTab(null)}
         onSend={(card) => onSendCard?.(card)}
       />
+      <StickerPicker open={stickersOpen} onClose={() => setStickersOpen(false)} onSend={(card) => onSendCard?.(card)} />
     </div>
   )
 }

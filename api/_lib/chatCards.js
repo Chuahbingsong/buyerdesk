@@ -4,7 +4,7 @@ import { deliver } from './shopeeChat.js'
 import { getMshDb, mshConfigured } from './mshDb.js'
 import { shopeeGet } from './storeApis.js'
 
-// Cards sent from the conversation page: an order, a product or a voucher.
+// Cards sent from the conversation page: an order, a product, a voucher or a sticker.
 // Only Shopee chats can send (Lazada has no IM permission, TikTok no
 // customer-service scope on the apps Buyerdesk reuses).
 //
@@ -14,6 +14,8 @@ import { shopeeGet } from './storeApis.js'
 //   voucher → content { voucher_id, voucher_code }   (not confirmed in Shopee's docs;
 //             if Shopee refuses it the bubble fails and the app offers to send
 //             the code as text instead)
+//   sticker → content { sticker_package_id, sticker_id }  (Shopee's own packs;
+//             the same fields Shopee uses for stickers buyers send)
 
 function requireShopee(conv) {
   if (conv.platform !== 'shopee') throw new HttpError(400, `Platform ${conv.platform} not supported yet`)
@@ -34,7 +36,7 @@ function cleanDisplay(raw, keys) {
   return out
 }
 
-/** body: { kind: 'order'|'item'|'voucher', order_sn?, item_id?, voucher_id?, voucher_code?, display? } */
+/** body: { kind: 'order'|'item'|'voucher'|'sticker', order_sn?, item_id?, voucher_id?, voucher_code?, sticker_package_id?, sticker_id?, display? } */
 export async function sendCard({ admin, tokens, conv, clientId, body }) {
   requireShopee(conv)
   const kind = body?.kind
@@ -77,7 +79,21 @@ export async function sendCard({ admin, tokens, conv, clientId, body }) {
       display: cleanDisplay(body.display, ['name', 'detail', 'end']),
     })
   }
-  throw new HttpError(400, 'kind must be order, item or voucher')
+  if (kind === 'sticker') {
+    const pack = str(body.sticker_package_id, 64)
+    const sticker = str(body.sticker_id, 64)
+    const ok = (v) => v && /^[A-Za-z0-9_-]+$/.test(v)
+    if (!ok(pack) || !ok(sticker)) throw new HttpError(400, 'sticker_package_id and sticker_id required')
+    return deliver({
+      admin,
+      tokens,
+      conv,
+      clientId,
+      messageType: 'sticker',
+      content: { sticker_package_id: pack, sticker_id: sticker },
+    })
+  }
+  throw new HttpError(400, 'kind must be order, item, voucher or sticker')
 }
 
 // ---------- pickers ----------
