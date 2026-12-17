@@ -35,9 +35,9 @@ export function signShopRequest(path, timestamp, accessToken, shopId) {
  * auth: { shopId, accessToken }
  * Treats a 200 with a non-empty `error`, or without a `response` object, as a failure.
  */
-async function call(auth, { method, name, query = {}, json, form, timeoutMs = 8000 }) {
+async function call(auth, { method, name, base = CHAT, query = {}, json, form, timeoutMs = 8000 }) {
   const { id } = partner()
-  const path = `${CHAT}/${name}`
+  const path = `${base}/${name}`
   const timestamp = Math.floor(Date.now() / 1000)
   const params = new URLSearchParams({
     partner_id: id,
@@ -101,6 +101,26 @@ export function getMessage(auth, { conversation_id, offset, page_size = 50 }) {
 /** content: { text } | { image_url } | … ; to_id is the buyer's user id. */
 export function sendMessage(auth, { to_id, message_type, content }) {
   return call(auth, { method: 'POST', name: 'send_message', json: { to_id: int64(to_id), message_type, content } })
+}
+
+/**
+ * Buyer of one order (order API, same shop token). Used when an order link has
+ * no buyer_user_id (orders synced before MyStore Hub stored it).
+ * → { buyer_user_id, buyer_username } | null
+ */
+export async function getOrderBuyer(auth, orderSn) {
+  const r = await call(auth, {
+    method: 'GET',
+    base: '/api/v2/order',
+    name: 'get_order_detail',
+    query: { order_sn_list: orderSn, response_optional_fields: 'buyer_user_id,buyer_username' },
+  })
+  const o = (r.order_list ?? [])[0]
+  if (!o) return null
+  return {
+    buyer_user_id: o.buyer_user_id != null ? String(o.buyer_user_id) : null,
+    buyer_username: o.buyer_username ?? null,
+  }
 }
 
 export function readConversation(auth, { conversation_id, last_read_message_id }) {
