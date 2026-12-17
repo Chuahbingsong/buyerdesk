@@ -12,6 +12,8 @@ const EMPTY = {
   error: null,
 }
 
+const REFRESH_MIN_MS = 30_000
+
 const byTime = (a, b) => (a.created_at === b.created_at ? (a.id < b.id ? -1 : 1) : a.created_at < b.created_at ? -1 : 1)
 
 function upsert(list, row) {
@@ -25,14 +27,16 @@ const oldestPlatformId = (messages) => messages.find((m) => !String(m.message_id
 /**
  * Messages for the OPEN conversation only:
  * - one realtime channel filtered by conversation_uuid, removed on switch/unmount
- * - local DB first; if the chat has no local messages, or the user scrolls past
- *   local history, page older history from Shopee via /api/chat?action=messages
+ * - local DB first, then always the latest page from Shopee (picks up replies
+ *   sent outside Buyerdesk); scrolling past local history pages older Shopee
+ *   history via /api/chat?action=messages
  */
 export function useMessages(conversationId) {
   const [state, setState] = useState(EMPTY)
   const idRef = useRef(conversationId)
   const stateRef = useRef(state)
   stateRef.current = state
+  const lastRemoteRef = useRef(0)
 
   useEffect(() => {
     idRef.current = conversationId
@@ -54,37 +58,61 @@ export function useMessages(conversationId) {
       .subscribe()
 
     ;(async () => {
+      let rows = []
       try {
-        const { rows, olderCursor } = await fetchMessages(conversationId)
-        let remote = { offset: null, done: false }
-        let fetched = rows
-        if (rows.length === 0) {
-          // Nothing stored yet: pull the latest page from the platform.
-          try {
-            const r = await chatApi.messages(conversationId)
-            fetched = r.messages ?? []
-            remote = { offset: r.next_offset ?? null, done: !r.has_more }
-          } catch (err) {
-            console.warn('[messages] backfill failed:', err.status ?? err.message)
-            remote = { offset: null, done: true }
-          }
+        const local = await fetchMessages(conversationId)
+        rows = local.rows
+        if (!active) return
+        if (rows.length) {
+          // Show what is stored right away; the platform page below fills gaps.
+          setState((s) => ({ ...s, messages: rows.reduce(upsert, s.messages), olderCursor: local.olderCursor, loading: false, error: null }))
+        } else {
+          setState((s) => ({ ...s, olderCursor: local.olderCursor }))
         }
+      } catch (error) {
+        if (active) setState({ ...EMPTY, loading: false, error })
+        return
+      }
+
+      // Always pull the latest page from the platform on open: replies sent in
+      // Seller Centre / the Shopee app (and history from before Buyerdesk) are
+      // only there. Stored rows are not rewritten; new ones also arrive via realtime.
+      lastRemoteRef.current = Date.now()
+      try {
+        const r = await chatApi.messages(conversationId)
         if (!active) return
         setState((s) => ({
           ...s,
-          messages: fetched.reduce(upsert, s.messages),
-          olderCursor,
-          remote,
+          messages: (r.messages ?? []).reduce(upsert, s.messages),
+          remote: { offset: r.next_offset ?? null, done: !r.has_more },
           loading: false,
           error: null,
         }))
-      } catch (error) {
-        if (active) setState({ ...EMPTY, loading: false, error })
+      } catch (err) {
+        console.warn('[messages] platform refresh failed:', err.status ?? err.message)
+        if (!active) return
+        // With nothing stored, stop paging the platform; otherwise keep the old fallback.
+        setState((s) => ({ ...s, loading: false, remote: rows.length ? s.remote : { offset: null, done: true } }))
       }
     })()
 
+    // Coming back to the tab (e.g. after replying in Shopee): pull the latest
+    // page again, at most every 30 s. Event-driven only — no interval.
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - lastRemoteRef.current < REFRESH_MIN_MS) return
+      lastRemoteRef.current = Date.now()
+      chatApi
+        .messages(conversationId)
+        .then((r) => {
+          if (active) setState((s) => ({ ...s, messages: (r.messages ?? []).reduce(upsert, s.messages) }))
+        })
+        .catch((err) => console.warn('[messages] refresh on focus failed:', err.status ?? err.message))
+    }
+    document.addEventListener('visibilitychange', onVisible)
+
     return () => {
       active = false
+      document.removeEventListener('visibilitychange', onVisible)
       supabase.removeChannel(channel)
     }
   }, [conversationId])

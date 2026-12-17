@@ -70,7 +70,7 @@ export default function InboxPage() {
     [patchLocal],
   )
 
-  // Sync conversations from the platforms once on app open (throttled to 60 s
+  // Sync conversations from the platforms on app open and when it comes back into view (throttled to 60 s
   // in lib/sync.js) and from the Refresh button. Results arrive via realtime.
   const { t } = useTranslation()
   const [refreshing, setRefreshing] = useState(false)
@@ -78,7 +78,17 @@ export default function InboxPage() {
     const id = setTimeout(() => {
       runSync().catch((err) => console.warn('[sync] on open failed:', err.status ?? err.message))
     }, 800)
-    return () => clearTimeout(id)
+    // Also when the user comes back to the app (e.g. after replying in Shopee).
+    // Still throttled to 60 s by runSync; no interval.
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') return
+      runSync().catch((err) => console.warn('[sync] on focus failed:', err.status ?? err.message))
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      clearTimeout(id)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
   }, [])
   const onRefresh = useCallback(async () => {
     setRefreshing(true)

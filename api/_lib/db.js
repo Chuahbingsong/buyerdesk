@@ -26,12 +26,16 @@ export async function loadConversation(admin, uuid) {
  */
 export async function applyLastMessage(admin, conv, msg, { bumpUnread = false } = {}) {
   const patch = {}
-  if (!conv.last_message_at || Date.parse(msg.created_at) >= Date.parse(conv.last_message_at)) {
+  const isNewest = !conv.last_message_at || Date.parse(msg.created_at) >= Date.parse(conv.last_message_at)
+  if (isNewest) {
     patch.last_message_text = messagePreview(msg.message_type, msg.content)
     patch.last_message_at = msg.created_at
     patch.last_message_from = msg.from_role
   }
   if (bumpUnread) patch.unread_count = (conv.unread_count ?? 0) + 1
+  // The seller answered (here, in Seller Centre or the Shopee app): the chat is
+  // read on Shopee's side too, so clear the badge.
+  else if (isNewest && msg.from_role === 'seller' && (conv.unread_count ?? 0) !== 0) patch.unread_count = 0
   if (Object.keys(patch).length === 0) return conv
   const { error } = await admin.from('conversations').update(patch).eq('id', conv.id)
   if (error) throw new Error(`conversation update failed: ${error.code}`)
