@@ -133,6 +133,14 @@ export async function backfillMessages({ admin, tokens, conv, before }) {
       .order('created_at', { ascending: true })
     if (selErr) throw new Error(`message reload failed: ${selErr.code}`)
     messages = data
+
+    // Latest page: Shopee is the source of truth for replies sent outside
+    // Buyerdesk (Seller Centre / Shopee app), which may never reach the webhook.
+    // Move the conversation's last message (and replied/unread state) forward.
+    if (!before && messages.length) {
+      const newest = messages.filter((m) => m.status !== 'failed').at(-1)
+      if (newest) await applyLastMessage(admin, conv, newest)
+    }
   }
 
   const nextOffset = r.page_result?.next_offset ? String(r.page_result.next_offset) : null
