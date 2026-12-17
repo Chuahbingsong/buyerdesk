@@ -1,3 +1,4 @@
+import { listProducts, listVouchers, sendCard } from './_lib/chatCards.js'
 import { HttpError, dispatch, json } from './_lib/http.js'
 import { requireUser } from './_lib/auth.js'
 import { parseMultipart, readJsonBody, readRawBody } from './_lib/body.js'
@@ -5,7 +6,6 @@ import { getSupabaseAdmin } from './_lib/supabaseAdmin.js'
 import { createTokenCache } from './_lib/mystorehub.js'
 import { loadConversation } from './_lib/db.js'
 import { backfillMessages, markRead, sendImage, sendText, syncShopee } from './_lib/shopeeChat.js'
-import { listProducts, listVouchers, sendCard } from './_lib/chatCards.js'
 
 // Plain Vercel Node functions parse req.body lazily (only when accessed), so the
 // upload action reads the raw multipart stream first and never touches req.body.
