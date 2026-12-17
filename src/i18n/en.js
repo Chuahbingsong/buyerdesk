@@ -110,6 +110,8 @@ export default {
     copyTracking: 'Copy tracking number',
     noTracking: 'No tracking number yet',
     usedInReplies: 'Used in quick replies',
+    sendToBuyer: 'Send to buyer',
+    sendFailed: 'Open the chat first, then send the order',
   },
   deepLink: {
     finding: 'Finding chat…',

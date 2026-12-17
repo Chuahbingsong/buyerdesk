@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMatch } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -106,6 +106,18 @@ export default function InboxPage() {
   const [showOrders, setShowOrders] = useState(false)
   useEffect(() => setShowOrders(false), [activeId])
 
+  // The order panel sends an order card through the open chat (same bubble, retry and errors).
+  const sendCardRef = useRef(null)
+  const onSendCardReady = useCallback((fn) => {
+    sendCardRef.current = fn
+  }, [])
+  const onSendOrder = useCallback((card) => {
+    if (!sendCardRef.current) return false
+    sendCardRef.current(card)
+    setShowOrders(false) // on mobile, go back to the chat to see it sending
+    return true
+  }, [])
+
   return (
     <div className="flex h-dvh overflow-hidden">
       <aside className={cn('w-full min-w-0 flex-col lg:flex lg:w-[340px] lg:flex-none lg:border-r', activeId ? 'hidden' : 'flex')}>
@@ -133,6 +145,7 @@ export default function InboxPage() {
             shopName={shopName}
             onShowOrders={() => setShowOrders(true)}
             onRead={onRead}
+            onSendCardReady={onSendCardReady}
           />
         ) : (
           <ChatEmptyState />
@@ -145,7 +158,7 @@ export default function InboxPage() {
           activeId && showOrders ? 'flex' : 'hidden',
         )}
       >
-        <OrderPanel conversation={conversation} shopName={shopName} onBack={() => setShowOrders(false)} />
+        <OrderPanel conversation={conversation} shopName={shopName} onBack={() => setShowOrders(false)} onSendOrder={onSendOrder} />
       </aside>
     </div>
   )
