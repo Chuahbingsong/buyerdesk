@@ -50,7 +50,7 @@ api/                    Vercel functions (4 of Hobby's 12), routed by ?action=
   webhook.js            ?platform=shopee|lazada|tiktok  (platform signature, no user JWT)
   chat.js               ?action=sync|messages|send|read|upload  (user JWT)
   integrations.js       ?action=buyer_orders|push_subscribe|push_unsubscribe|push_test|summary_test  (user JWT)
-  cron.js               ?action=unreplied|store_alerts|reconcile  (CRON_SECRET)
+  cron.js               ?action=morning_summary|unreplied|store_alerts|reconcile  (CRON_SECRET)
   _lib/                 shared helpers; the _ prefix keeps them from being deployed as functions
 src/
   pages/                LoginPage, InboxPage (3 columns), DeepLinkPage (/c), SettingsPage
@@ -108,7 +108,9 @@ Moved here from MyStore Hub. Each alert has an on/off switch in Settings → **S
 
 Buyerdesk never writes to MyStore Hub's database. What was already announced is kept in Buyerdesk's `alert_marks` and `alert_shop_state`.
 
-Schedule `GET https://<your-domain>/api/cron?action=store_alerts&secret=<CRON_SECRET>` every 10 minutes (a second job on cron-job.org, next to `unreplied`). The JSON response shows each shop's result and any error, for example a Lazada token MyStore Hub hasn't refreshed yet or an API field that changed. Push links for stock, returns and reviews open MyStore Hub pages.
+The **morning summary** is sent by Vercel Cron (`crons` in `vercel.json`): `/api/cron?action=morning_summary` once a day at `0 0 * * *` UTC, 8 AM Malaysia time. Vercel adds `Authorization: Bearer <CRON_SECRET>` by itself, so only `CRON_SECRET` has to be set. Hobby cron may fire any time within that hour. To change the time, edit the schedule in `vercel.json`.
+
+Low stock, returns/refunds and bad reviews need a frequent scheduler and are not scheduled by default. To turn them on, call `GET https://<your-domain>/api/cron?action=store_alerts&secret=<CRON_SECRET>` every 10 minutes from an external scheduler such as cron-job.org. The JSON response shows each shop's result and any error. Push links for stock, returns and reviews open MyStore Hub pages.
 
 
 ### Shopee console setup
