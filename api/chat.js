@@ -5,6 +5,7 @@ import { getSupabaseAdmin } from './_lib/supabaseAdmin.js'
 import { createTokenCache } from './_lib/mystorehub.js'
 import { loadConversation } from './_lib/db.js'
 import { backfillMessages, markRead, sendImage, sendText, syncShopee } from './_lib/shopeeChat.js'
+import { listProducts, listVouchers, sendCard } from './_lib/chatCards.js'
 
 // Plain Vercel Node functions parse req.body lazily (only when accessed), so the
 // upload action reads the raw multipart stream first and never touches req.body.
@@ -63,6 +64,37 @@ const ACTIONS = {
       const body = await readJsonBody(req)
       const conv = await loadConversation(ctx.admin, body.conversation_uuid)
       return json(res, 200, await markRead({ ...ctx, conv }))
+    },
+  },
+
+  // Conversation page pickers (send_card|products|vouchers).
+  // body { conversation_uuid, client_id?, kind: 'order'|'item'|'voucher', order_sn?, item_id?, voucher_id?, voucher_code?, display? }
+  send_card: {
+    methods: ['POST'],
+    handler: async (req, res, ctx) => {
+      const body = await readJsonBody(req)
+      const conv = await loadConversation(ctx.admin, body.conversation_uuid)
+      return json(res, 200, await sendCard({ ...ctx, conv, clientId: body.client_id, body }))
+    },
+  },
+
+  // body { conversation_uuid, query? } — this shop's products (MyStore Hub catalogue).
+  products: {
+    methods: ['POST'],
+    handler: async (req, res, ctx) => {
+      const body = await readJsonBody(req)
+      const conv = await loadConversation(ctx.admin, body.conversation_uuid)
+      return json(res, 200, await listProducts({ conv, query: body.query }))
+    },
+  },
+
+  // body { conversation_uuid } — this shop's live and upcoming vouchers (Shopee).
+  vouchers: {
+    methods: ['POST'],
+    handler: async (req, res, ctx) => {
+      const body = await readJsonBody(req)
+      const conv = await loadConversation(ctx.admin, body.conversation_uuid)
+      return json(res, 200, await listVouchers({ ...ctx, conv }))
     },
   },
 }

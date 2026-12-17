@@ -1,19 +1,23 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { Loader2, Settings2, Zap } from 'lucide-react'
+import { Loader2, Plus, Settings2, Zap } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { useQuickReplies } from '@/hooks/useQuickReplies'
+import QuickReplyDialog from '@/components/settings/QuickReplyDialog'
 
 /** preview(body) → text shown under each title (placeholders filled where known). */
-export default function QuickReplyPicker({ onPick, preview = (b) => b, disabled }) {
+/** draft: what's typed in the message box, offered as the body of a new quick reply. */
+export default function QuickReplyPicker({ onPick, preview = (b) => b, disabled, draft = '' }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
+  const [editing, setEditing] = useState(null) // null = dialog closed
   // Fetched on first open only, then cached for the page load.
-  const { rows, loading } = useQuickReplies({ enabled: open })
+  const { rows, loading, save } = useQuickReplies({ enabled: open })
+  const groupNames = [...new Set(rows.map((r) => r.group_name))]
 
   const q = query.trim().toLowerCase()
   const filtered = q
@@ -71,6 +75,17 @@ export default function QuickReplyPicker({ onPick, preview = (b) => b, disabled 
           )}
         </div>
         <div className="border-t p-1">
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false)
+              setEditing(draft.trim() ? { body: draft.trim() } : {})
+            }}
+            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            {draft.trim() ? t('chat.saveAsQuickReply') : t('chat.newQuickReply')}
+          </button>
           <Link
             to="/settings"
             className="flex items-center gap-2 rounded-md px-2 py-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
@@ -80,6 +95,7 @@ export default function QuickReplyPicker({ onPick, preview = (b) => b, disabled 
           </Link>
         </div>
       </PopoverContent>
+      <QuickReplyDialog initial={editing} groups={groupNames} onClose={() => setEditing(null)} onSave={save} />
     </Popover>
   )
 }

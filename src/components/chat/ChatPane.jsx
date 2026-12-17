@@ -5,7 +5,7 @@ import { ArrowLeft, Loader2, MessagesSquare, ReceiptText } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { useMessages } from '@/hooks/useMessages'
-import { chatApi } from '@/lib/api'
+import { cardsApi, chatApi } from '@/lib/api'
 import { formatDateSeparator, klDayKey } from '@/lib/time'
 import BuyerAvatar from '@/components/inbox/BuyerAvatar'
 import PlatformBadge from '@/components/inbox/PlatformBadge'
@@ -126,14 +126,49 @@ export default function ChatPane({ conversationId, conversation, shopName, onSho
     [conversationId, conversation?.platform, upsertLocal, applyResult, markFailed],
   )
 
+  // card: { kind: 'order'|'item'|'voucher', order_sn?, item_id?, voucher_id?, voucher_code?, display }
+  const sendCard = useCallback(
+    async (card, clientId = crypto.randomUUID()) => {
+      const { kind, display, ...ids } = card
+      upsertLocal({
+        id: clientId,
+        conversation_uuid: conversationId,
+        platform: conversation?.platform,
+        message_id: `local:${clientId}`,
+        from_role: 'seller',
+        message_type: kind,
+        text: null,
+        content: { ...display, ...ids },
+        status: 'sending',
+        created_at: new Date().toISOString(),
+        _retry: { kind: 'card', card },
+      })
+      try {
+        applyResult(clientId, await cardsApi.send(conversationId, card, clientId))
+      } catch (err) {
+        markFailed(clientId, err)
+        // Shopee may not take voucher cards from the API: offer the code as a text message instead.
+        if (kind === 'voucher' && ids.voucher_code) {
+          const lines = [display?.name, `Voucher code: ${ids.voucher_code}`, display?.detail].filter(Boolean)
+          toast(t('attach.voucherCardFailed'), {
+            duration: 15000,
+            action: { label: t('attach.sendCodeAsText'), onClick: () => sendText(lines.join('\n')) },
+          })
+        }
+      }
+    },
+    [conversationId, conversation?.platform, upsertLocal, applyResult, markFailed, sendText, t],
+  )
+
   const retry = useCallback(
     (m) => {
       if (m._retry?.kind === 'image') return sendImage(m._retry.file, m.id)
+      if (m._retry?.kind === 'card') return sendCard(m._retry.card, m.id)
       const text = m._retry?.text ?? m.text ?? m.content?.text
       if (text) return sendText(text, m.id)
       toast.error(t('chat.cannotRetry'))
     },
-    [sendImage, sendText, t],
+    [sendImage, sendText, sendCard, t],
   )
 
   // ---------- mark read (after messages are loaded; again when new buyer messages arrive) ----------
@@ -261,6 +296,7 @@ export default function ChatPane({ conversationId, conversation, shopName, onSho
         warnings={warnings}
         onSendText={sendText}
         onSendImage={sendImage}
+        onSendCard={sendCard}
       />
     </div>
   )

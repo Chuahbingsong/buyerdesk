@@ -56,3 +56,11 @@ export const chatApi = {
 export const integrationsApi = {
   buyerOrders: (conversationUuid) => callApi('integrations', 'buyer_orders', { conversation_uuid: conversationUuid }),
 }
+
+// Conversation page: send an order / product / voucher card, and the pickers' lists.
+export const cardsApi = {
+  send: (conversationUuid, card, clientId) =>
+    callApi('chat', 'send_card', { conversation_uuid: conversationUuid, client_id: clientId, ...card }),
+  products: (conversationUuid, query) => callApi('chat', 'products', { conversation_uuid: conversationUuid, query }),
+  vouchers: (conversationUuid) => callApi('chat', 'vouchers', { conversation_uuid: conversationUuid }),
+}

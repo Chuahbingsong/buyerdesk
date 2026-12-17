@@ -1,6 +1,6 @@
 import { memo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { AlertCircle, Loader2, Package, ReceiptText, RotateCw } from 'lucide-react'
+import { AlertCircle, Loader2, Package, ReceiptText, RotateCw, TicketPercent } from 'lucide-react'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { formatClock } from '@/lib/time'
 import { cn } from '@/lib/utils'
@@ -59,7 +59,11 @@ function ItemCard({ content, platform }) {
       )}
       <div className="min-w-0 text-xs">
         <p className="line-clamp-2 font-medium">{name || 'Product'}</p>
-        {content.item_id && <p className="font-mono text-muted-foreground">#{String(content.item_id)}</p>}
+        {content.price ? (
+          <p className="font-medium text-primary">{content.price}</p>
+        ) : (
+          content.item_id && <p className="font-mono text-muted-foreground">#{String(content.item_id)}</p>
+        )}
       </div>
     </Wrapper>
   )
@@ -68,12 +72,33 @@ function ItemCard({ content, platform }) {
 function OrderCard({ content, t }) {
   return (
     <div className="flex w-56 items-center gap-2 rounded-lg border bg-background p-2 text-foreground">
-      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded bg-muted">
-        <ReceiptText className="h-5 w-5 text-muted-foreground" />
-      </div>
+      {content.image_url ? (
+        <img src={content.image_url} alt="" referrerPolicy="no-referrer" className="h-10 w-10 shrink-0 rounded object-cover" />
+      ) : (
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded bg-muted">
+          <ReceiptText className="h-5 w-5 text-muted-foreground" />
+        </div>
+      )}
       <div className="min-w-0 text-xs">
         <p className="font-medium">{t('chat.orderCard')}</p>
         <p className="truncate font-mono text-muted-foreground">{content.order_sn ?? '—'}</p>
+        {content.item_name && <p className="truncate">{content.item_name}</p>}
+        {content.total && <p className="text-muted-foreground">{content.total}</p>}
+      </div>
+    </div>
+  )
+}
+
+function VoucherCard({ content, t }) {
+  return (
+    <div className="flex w-56 items-center gap-2 rounded-lg border border-dashed border-orange-300 bg-orange-50 p-2 text-foreground">
+      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded bg-orange-100">
+        <TicketPercent className="h-5 w-5 text-orange-600" />
+      </div>
+      <div className="min-w-0 text-xs">
+        <p className="truncate font-medium">{content.name || t('chat.voucherCard')}</p>
+        {content.voucher_code && <p className="truncate font-mono">{String(content.voucher_code)}</p>}
+        {content.detail && <p className="line-clamp-2 text-muted-foreground">{content.detail}</p>}
       </div>
     </div>
   )
@@ -115,6 +140,9 @@ function MessageBubble({ message: m, platform, onRetry }) {
   } else if (type === 'order') {
     bare = true
     body = <OrderCard content={c} t={t} />
+  } else if (type === 'voucher') {
+    bare = true
+    body = <VoucherCard content={c} t={t} />
   } else {
     body = (
       <p className="text-sm italic opacity-70">
