@@ -110,6 +110,8 @@ export default {
     copyTracking: '复制物流单号',
     noTracking: '暂无物流单号',
     usedInReplies: '用于快捷回复',
+    sendToBuyer: '发送给买家',
+    sendFailed: '请先打开聊天，再发送订单',
   },
   deepLink: {
     finding: '正在查找聊天…',

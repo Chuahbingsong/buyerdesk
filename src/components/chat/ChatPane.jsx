@@ -50,7 +50,7 @@ function useSendWarnings(messages, conversation) {
   }, [messages, conversation])
 }
 
-export default function ChatPane({ conversationId, conversation, shopName, onShowOrders, onRead }) {
+export default function ChatPane({ conversationId, conversation, shopName, onShowOrders, onRead, onSendCardReady }) {
   const { t, i18n } = useTranslation()
   const navigate = useNavigate()
   const { messages, loading, loadingOlder, hasOlder, loadOlder, error, upsertLocal, removeLocal } =
@@ -159,6 +159,12 @@ export default function ChatPane({ conversationId, conversation, shopName, onSho
     },
     [conversationId, conversation?.platform, upsertLocal, applyResult, markFailed, sendText, t],
   )
+
+  // Lets the order panel beside the chat send an order card through the same path.
+  useEffect(() => {
+    onSendCardReady?.(sendCard)
+    return () => onSendCardReady?.(null)
+  }, [sendCard, onSendCardReady])
 
   const retry = useCallback(
     (m) => {

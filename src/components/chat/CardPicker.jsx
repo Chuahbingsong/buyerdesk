@@ -68,25 +68,12 @@ function OrdersTab({ conversationId, onSend }) {
     <ul className="space-y-2">
       {orders.map((o) => {
         const first = o.items?.[0]
-        const count = (o.items ?? []).reduce((n, it) => n + (Number(it.quantity) || 0), 0)
         const total = money(o.total_amount, o.currency)
         return (
           <Row
             key={o.order_number}
             thumb={<Thumb src={first?.image_url} icon={ReceiptText} />}
-            onSend={() =>
-              onSend({
-                kind: 'order',
-                order_sn: o.order_number,
-                display: {
-                  item_name: first?.name ?? '',
-                  image_url: first?.image_url ?? '',
-                  total: total ?? '',
-                  status: o.status ?? '',
-                  item_count: count ? String(count) : '',
-                },
-              })
-            }
+            onSend={() => onSend(orderCard(o))}
           >
             <p className="flex items-center gap-2">
               <span className="truncate font-mono font-semibold">{o.order_number}</span>
@@ -220,6 +207,23 @@ function VouchersTab({ conversationId, onSend }) {
 }
 
 /** tab: 'orders' | 'products' | 'vouchers' | null (closed). onSend(card) sends and closes. */
+/** The 'order' card for an order row from useBuyerOrders (also used by the order panel). */
+export function orderCard(o) {
+  const first = o.items?.[0]
+  const count = (o.items ?? []).reduce((n, it) => n + (Number(it.quantity) || 0), 0)
+  return {
+    kind: 'order',
+    order_sn: o.order_number,
+    display: {
+      item_name: first?.name ?? '',
+      image_url: first?.image_url ?? '',
+      total: money(o.total_amount, o.currency) ?? '',
+      status: o.status ?? '',
+      item_count: count ? String(count) : '',
+    },
+  }
+}
+
 export default function CardPicker({ conversationId, tab, onTabChange, onClose, onSend }) {
   const { t } = useTranslation()
   const send = (card) => {

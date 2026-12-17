@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next'
-import { ArrowLeft, Check, Copy, Loader2, Package, PackageSearch, RefreshCw, Truck } from 'lucide-react'
+import { ArrowLeft, Check, Copy, Loader2, Package, PackageSearch, RefreshCw, Send, Truck } from 'lucide-react'
+import { orderCard } from '@/components/chat/CardPicker'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { useBuyerOrders } from '@/hooks/useBuyerOrders'
@@ -28,7 +29,7 @@ async function copy(text, t) {
 
 // Tapping a card picks the order that {order_number} / {tracking_number} in
 // quick replies use. The newest order is picked until you tap another.
-function OrderCard({ order: o, selected, showPick, onSelect }) {
+function OrderCard({ order: o, selected, showPick, onSelect, onSend }) {
   const { t, i18n } = useTranslation()
   return (
     <div
@@ -106,14 +107,33 @@ function OrderCard({ order: o, selected, showPick, onSelect }) {
         <span className="shrink-0 font-semibold">{money(o.total_amount, o.currency)}</span>
       </div>
       {o.shipping_method && <p className="truncate text-muted-foreground">{o.shipping_method}</p>}
+      {onSend && (
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-8 w-full"
+          onClick={(e) => {
+            e.stopPropagation()
+            onSend()
+          }}
+        >
+          <Send className="h-3.5 w-3.5" />
+          {t('orders.sendToBuyer')}
+        </Button>
+      )}
     </div>
   )
 }
 
-export default function OrderPanel({ conversation, shopName, onBack }) {
+export default function OrderPanel({ conversation, shopName, onBack, onSendOrder }) {
   const { t } = useTranslation()
   const id = conversation?.id
   const state = useBuyerOrders(id)
+  // Order cards can only be sent in Shopee chats for now.
+  const canSend = conversation?.platform === 'shopee' && Boolean(onSendOrder)
+  const send = (o) => {
+    if (!onSendOrder(orderCard(o))) toast.error(t('orders.sendFailed'))
+  }
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-card">
@@ -169,6 +189,7 @@ export default function OrderPanel({ conversation, shopName, onBack }) {
               selected={state.current?.order_number === o.order_number}
               showPick={state.orders.length > 1}
               onSelect={() => state.select(o.order_number)}
+              onSend={canSend ? () => send(o) : undefined}
             />
           ))
         )}
