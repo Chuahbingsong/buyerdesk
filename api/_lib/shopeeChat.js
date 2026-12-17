@@ -184,7 +184,7 @@ async function sendWarnings(admin, convUuid) {
  * or 'failed' with the error. The row id is the client's optimistic id so the
  * realtime INSERT/UPDATE merge into the same bubble.
  */
-async function deliver({ admin, tokens, conv, clientId, messageType, content, text }) {
+export async function deliver({ admin, tokens, conv, clientId, messageType, content, text, display }) {
   const id = isUuid(clientId) ? clientId : crypto.randomUUID()
 
   const { data: existing } = await admin.from('messages').select(MESSAGE_COLS).eq('id', id).maybeSingle()
@@ -205,7 +205,11 @@ async function deliver({ admin, tokens, conv, clientId, messageType, content, te
     from_role: 'seller',
     message_type: messageType,
     text: text ?? null,
-    content,
+    // display: extra fields for our own bubble (names, prices); only `content` goes to Shopee.
+    // BigInt ids (int64 for Shopee) are stored as strings: JSON can't hold a BigInt.
+    content: Object.fromEntries(
+      Object.entries({ ...display, ...content }).map(([k, v]) => [k, typeof v === 'bigint' ? String(v) : v]),
+    ),
     status: 'sending',
     created_at: new Date().toISOString(),
   }
@@ -221,7 +225,7 @@ async function deliver({ admin, tokens, conv, clientId, messageType, content, te
     const code = String(err?.code ?? err?.status ?? 'error')
     const { data: failed } = await admin
       .from('messages')
-      .update({ status: 'failed', content: { ...content, send_error: code, send_error_detail: err?.publicMessage } })
+      .update({ status: 'failed', content: { ...pending.content, send_error: code, send_error_detail: err?.publicMessage } })
       .eq('id', id)
       .select(MESSAGE_COLS)
       .maybeSingle()

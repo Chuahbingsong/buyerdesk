@@ -188,6 +188,7 @@ export function messagePreview(type, content) {
   if (type === 'image') return '[Image]'
   if (PRODUCT_TYPES.has(type)) return '[Product]'
   if (type === 'order') return '[Order]'
+  if (type === 'voucher') return '[Voucher]'
   if (type === 'sticker') return '[Sticker]'
   if (type === 'video') return '[Video]'
   return type ? `[${type}]` : ''

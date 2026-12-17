@@ -1,16 +1,19 @@
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { AlertTriangle, ImagePlus, SendHorizontal } from 'lucide-react'
+import { AlertTriangle, ImagePlus, Package, Plus, ReceiptText, SendHorizontal, TicketPercent } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { cn } from '@/lib/utils'
 import QuickReplyPicker from './QuickReplyPicker'
+import CardPicker from './CardPicker'
+import { prepareImage } from '@/lib/imageResize'
 import { getBuyerOrder, loadBuyerOrders, useBuyerOrders } from '@/hooks/useBuyerOrders'
 import { fillQuickReply, needsOrder } from '@/lib/quickReplyVars'
 
 export const MAX_TEXT = 600 // Shopee per-message limit, also enforced server-side
 export const MAX_IMAGE_BYTES = 4 * 1024 * 1024 // Vercel request body limit is 4.5 MB
-const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif']
+const MAX_PHOTOS = 9 // per pick; each is its own message
 
 const charCount = (s) => [...s].length
 
@@ -18,9 +21,11 @@ const charCount = (s) => [...s].length
  * Sends are optimistic: the bubble appears immediately (owned by ChatPane),
  * so the box clears right away; failures show on the bubble with a retry.
  */
-export default function Composer({ conversation, shopName, warnings = [], onSendText, onSendImage }) {
+export default function Composer({ conversation, shopName, warnings = [], onSendText, onSendImage, onSendCard }) {
   const { t } = useTranslation()
   const [text, setText] = useState('')
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [cardTab, setCardTab] = useState(null) // 'orders' | 'products' | 'vouchers' | null
   const textareaRef = useRef(null)
   const fileRef = useRef(null)
 
@@ -76,14 +81,51 @@ export default function Composer({ conversation, shopName, warnings = [], onSend
     })
   }
 
-  const onPickImage = (e) => {
-    const file = e.target.files?.[0]
-    e.target.value = ''
-    if (!file) return
-    if (!IMAGE_TYPES.includes(file.type)) return toast.error(t('chat.imageType'))
-    if (file.size > MAX_IMAGE_BYTES) return toast.error(t('chat.imageTooLarge'))
-    onSendImage(file)
+  // Big phone photos (and iPhone HEIC) are shrunk to a JPEG first; see imageResize.js.
+  const sendPhotos = async (files) => {
+    const list = files.filter((f) => f.type.startsWith('image/') || /\.(heic|heif)$/i.test(f.name ?? ''))
+    if (!list.length) return
+    if (list.length > MAX_PHOTOS) toast.warning(t('chat.tooManyPhotos', { count: MAX_PHOTOS }))
+    for (const file of list.slice(0, MAX_PHOTOS)) {
+      try {
+        // One at a time so the photos arrive in the order picked.
+        await onSendImage(await prepareImage(file, MAX_IMAGE_BYTES))
+      } catch (err) {
+        toast.error(err?.message === 'too_large' ? t('chat.imageTooLarge') : t('chat.imageType'))
+      }
+    }
   }
+
+  const onPickImage = (e) => {
+    const files = [...(e.target.files ?? [])]
+    e.target.value = ''
+    sendPhotos(files)
+  }
+
+  // Pasting a screenshot into the message box sends it as a photo.
+  const onPaste = (e) => {
+    const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'))
+    if (!files.length) return
+    e.preventDefault()
+    sendPhotos(files)
+  }
+
+  const canSendCards = conversation?.platform === 'shopee'
+  const openCards = (tab) => {
+    setMenuOpen(false)
+    if (!canSendCards) return toast.error(t('attach.shopeeOnly'))
+    setCardTab(tab)
+  }
+  const menuItem = (Icon, label, onClick) => (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm hover:bg-accent"
+    >
+      <Icon className="h-4 w-4 text-muted-foreground" />
+      {label}
+    </button>
+  )
 
   return (
     <div className="pb-safe border-t bg-card">
@@ -98,17 +140,34 @@ export default function Composer({ conversation, shopName, warnings = [], onSend
         </div>
       )}
       <div className="flex items-end gap-1 p-2">
-        <input ref={fileRef} type="file" accept={IMAGE_TYPES.join(',')} className="hidden" onChange={onPickImage} />
+        <input ref={fileRef} type="file" accept="image/*" multiple className="hidden" onChange={onPickImage} />
+        <Popover open={menuOpen} onOpenChange={setMenuOpen}>
+          <PopoverTrigger asChild>
+            <Button variant="ghost" size="icon" aria-label={t('attach.menu')} title={t('attach.menu')}>
+              <Plus />
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent side="top" align="start" className="w-48 p-1">
+            {menuItem(ImagePlus, t('attach.photo'), () => {
+              setMenuOpen(false)
+              fileRef.current?.click()
+            })}
+            {menuItem(ReceiptText, t('attach.order'), () => openCards('orders'))}
+            {menuItem(Package, t('attach.product'), () => openCards('products'))}
+            {menuItem(TicketPercent, t('attach.voucher'), () => openCards('vouchers'))}
+          </PopoverContent>
+        </Popover>
         <Button
           variant="ghost"
           size="icon"
+          className="hidden sm:inline-flex"
           onClick={() => fileRef.current?.click()}
           aria-label={t('chat.sendImage')}
           title={t('chat.sendImage')}
         >
           <ImagePlus />
         </Button>
-        <QuickReplyPicker onPick={pickQuickReply} preview={preview} />
+        <QuickReplyPicker onPick={pickQuickReply} preview={preview} draft={text} />
         <div className="relative flex-1">
           <textarea
             ref={textareaRef}
@@ -119,6 +178,7 @@ export default function Composer({ conversation, shopName, warnings = [], onSend
               autosize(e.target)
             }}
             onKeyDown={onKeyDown}
+            onPaste={onPaste}
             placeholder={t('chat.placeholder')}
             aria-invalid={tooLong}
             className={cn(
@@ -141,6 +201,13 @@ export default function Composer({ conversation, shopName, warnings = [], onSend
           <SendHorizontal />
         </Button>
       </div>
+      <CardPicker
+        conversationId={conversation?.id}
+        tab={cardTab}
+        onTabChange={setCardTab}
+        onClose={() => setCardTab(null)}
+        onSend={(card) => onSendCard?.(card)}
+      />
     </div>
   )
 }
