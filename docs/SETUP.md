@@ -3,7 +3,7 @@
 ## Prerequisites
 
 - Node 20+ (developed on Node 24)
-- A Supabase project for Buyerdesk, separate from MyStore Hub's, with `supabase/migrations/001_init.sql` applied (`001_verify.sql` checks it)
+- A Supabase project for Buyerdesk, separate from MyStore Hub's, with `supabase/migrations/001_init.sql`, `002_replies_alerts.sql` and `003_store_alerts.sql` applied (`001_verify.sql`, `002_verify.sql`, `003_verify.sql` check them)
 - One user created in Supabase → Authentication → Users, with **Allow new users to sign up** turned off. The app has no sign-up screen.
 - For the `/api` functions locally: the Vercel CLI (`npm i -g vercel`), with the folder linked to a Vercel project (`vercel link`)
 
@@ -21,7 +21,11 @@ Copy `.env.example` to `.env.local` and fill it in.
 | `SHOPEE_PARTNER_ID`, `SHOPEE_PARTNER_KEY` | server | Shopee Open Platform app credentials |
 | `VITE_VAPID_PUBLIC_KEY` | browser | web push; generate with `npx web-push generate-vapid-keys` |
 | `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | server | web push |
-| `CRON_SECRET` | server | Vercel Cron sends it as `Authorization: Bearer …` |
+| `CRON_SECRET` | server | schedulers send it as `Authorization: Bearer …` or `?secret=…` |
+| `MYSTOREHUB_SUPABASE_URL` | server | MyStore Hub's Supabase URL (`https://qwpcxgfrmihosliineoo.supabase.co`), read by the store alerts |
+| `MYSTOREHUB_SUPABASE_SERVICE_ROLE_KEY` | server only | MyStore Hub's service-role key. Buyerdesk only reads with it (`api/_lib/mshDb.js`) |
+| `TIKTOK_APP_KEY`, `TIKTOK_APP_SECRET` | server | same values as MyStore Hub's; TikTok stock and returns for the store alerts |
+| `LAZADA_APP_KEY`, `LAZADA_APP_SECRET` | server | same values as MyStore Hub's; Lazada stock for the low-stock alert |
 
 On Vercel, add the same variables under Project → Settings → Environment Variables.
 
@@ -45,23 +49,67 @@ Other scripts:
 api/                    Vercel functions (4 of Hobby's 12), routed by ?action=
   webhook.js            ?platform=shopee|lazada|tiktok  (platform signature, no user JWT)
   chat.js               ?action=sync|messages|send|read|upload  (user JWT)
-  integrations.js       ?action=buyer_orders|push_subscribe|push_test  (user JWT)
-  cron.js               ?action=reconcile  (Bearer CRON_SECRET)
+  integrations.js       ?action=buyer_orders|push_subscribe|push_unsubscribe|push_test|summary_test  (user JWT)
+  cron.js               ?action=unreplied|store_alerts|reconcile  (CRON_SECRET)
   _lib/                 shared helpers; the _ prefix keeps them from being deployed as functions
 src/
   pages/                LoginPage, InboxPage (3 columns), DeepLinkPage (/c), SettingsPage
   components/inbox|chat|orders|settings
   components/ui/        shadcn/ui components (new-york style, Tailwind v3, Radix)
-  hooks/                useConversations, useMessages, useShops, useQuickReplies
+  hooks/                useConversations, useMessages, useShops, useQuickReplies, useBuyerOrders
   lib/data.js           every Supabase query, with explicit column lists
   lib/api.js            calls /api with the user's JWT
   lib/time.js           all display times in Asia/Kuala_Lumpur
   i18n/                 en + zh-CN
 ```
 
-Still stubs that return `501`: `webhook?platform=lazada|tiktok`, `integrations?action=push_subscribe|push_test` and `cron?action=reconcile`.
+Still stubs that return `501`: `webhook?platform=lazada|tiktok` and `cron?action=reconcile`.
 
-## Shopee chat
+## Quick replies
+
+Quick replies (Settings → Quick replies) can use these tags, filled in when you pick the reply in a chat:
+
+| Tag | Filled with |
+| --- | --- |
+| `{buyer_name}` | the chat's buyer name |
+| `{shop_name}` | the shop the chat belongs to |
+| `{order_number}` | the order picked in the order panel (the newest order unless you tap another card) |
+| `{tracking_number}` | that order's tracking number |
+
+A tag with no value (for example no tracking number yet) stays in the message box as `{tracking_number}` and a warning shows, so it is never sent by accident.
+
+## Order panel
+
+The right column (the **Orders** button on mobile) lists the buyer's last 20 orders from MyStore Hub through `integrations?action=buyer_orders` → MyStore Hub `api/tiktok?action=buyer_orders` (needs `MYSTOREHUB_API_URL` and `MYSTOREHUB_API_SECRET`). Shopee and TikTok shops only. Tap a card to use that order in quick replies; the copy icon copies its tracking number.
+
+## Unreplied chat alerts (web push)
+
+A push is sent when a Shopee buyer's newest message has waited longer than the time set in Settings → Notifications (default 15 minutes, on). Each buyer message alerts once; messages older than 24 hours never alert. Several waiting chats arrive as one push. Lazada and TikTok are not included (their apps have no chat API access).
+
+How it works:
+
+1. Settings → **Push notifications on this device** saves the browser's push subscription (`integrations?action=push_subscribe`). Turn it on for each device. iPhone needs Buyerdesk added to the Home Screen first.
+2. Every 5 minutes a scheduler calls `GET /api/cron?action=unreplied&secret=<CRON_SECRET>`. It syncs page 1 of each Shopee shop's conversations (so replies sent from Seller Centre count), claims waiting chats with `claim_unreplied_conversations()` and sends with `web-push` (VAPID, no Firebase).
+
+Vercel Hobby cron runs at most once a day, so use an external scheduler, for example [cron-job.org](https://cron-job.org): URL `https://<your-domain>/api/cron?action=unreplied&secret=<CRON_SECRET>`, every 5 minutes, GET. The response shows `claimed` / `delivered`, or `skipped: "no-devices"` / `"disabled"`.
+
+Needs `VITE_VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` and `CRON_SECRET` in Vercel. Changing `VITE_VAPID_PUBLIC_KEY` later means turning push off and on again on every device.
+
+## Store alerts (web push)
+
+Moved here from MyStore Hub. Each alert has an on/off switch in Settings → **Store alerts** (`app_settings`, from `003_store_alerts.sql`). They go to every device that has push turned on.
+
+| Alert | Source | Notes |
+| --- | --- | --- |
+| Low stock | Shopee: MyStore Hub `products` (its own sync keeps stock fresh). Lazada + TikTok: Buyerdesk reads stock once an hour into `stock_levels` | Default 5 or less. One push per shop; each item alerts once, and again only after it goes back above the level |
+| Morning summary | MyStore Hub `todays_actionable_orders()` and `orders`, plus Buyerdesk's Shopee inbox | Default 08:00 Malaysia time; sends within 4 hours of the chosen hour, once a day. **Send morning summary now** sends one without using up today's |
+| Returns and refunds | Shopee + Lazada: MyStore Hub `orders` status. TikTok: Return/Refund API (last 24 h) | Shopee doesn't say return vs refund; Lazada reports returns only. The first run marks existing returns silently |
+| Bad reviews | Shopee `product/get_comment`, every 30 min | Default 1–3 stars. Lazada and TikTok apps have no review permission. The first check only sets the starting point |
+
+Buyerdesk never writes to MyStore Hub's database. What was already announced is kept in Buyerdesk's `alert_marks` and `alert_shop_state`.
+
+Schedule `GET https://<your-domain>/api/cron?action=store_alerts&secret=<CRON_SECRET>` every 10 minutes (a second job on cron-job.org, next to `unreplied`). The JSON response shows each shop's result and any error, for example a Lazada token MyStore Hub hasn't refreshed yet or an API field that changed. Push links for stock, returns and reviews open MyStore Hub pages.
+
 
 ### Shopee console setup
 
@@ -133,10 +181,10 @@ The warnings don't block sending.
 | Path | Purpose |
 | --- | --- |
 | `/login` | email/password sign-in |
-| `/` | inbox, no chat selected |
+| `/` | inbox, no chat selected (`/?tab=unreplied` opens the Unreplied tab) |
 | `/chat/:id` | inbox with that chat open |
 | `/c?platform=&shop_id=&buyer_id=&buyer_name=` | deep link from MyStore Hub: matches on (platform, shop_id, buyer_id), falls back to buyer_name, and shows "No chat yet with this buyer" if neither finds a chat |
-| `/settings` | quick replies, notifications (placeholder), language, log out |
+| `/settings` | quick replies, notifications (this device + unreplied alert), language, log out |
 
 If you're signed out, protected routes send you to `/login` and back to the original URL (query string included) once you sign in.
 

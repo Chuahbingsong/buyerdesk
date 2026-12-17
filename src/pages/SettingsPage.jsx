@@ -4,7 +4,8 @@ import { useTranslation } from 'react-i18next'
 import { ArrowLeft, Loader2, LogOut, Pencil, Plus, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
-import { Switch } from '@/components/ui/switch'
+import NotificationSettings from '@/components/settings/NotificationSettings'
+import StoreAlertSettings from '@/components/settings/StoreAlertSettings'
 import QuickReplyDialog from '@/components/settings/QuickReplyDialog'
 import { useQuickReplies } from '@/hooks/useQuickReplies'
 import { useAuth } from '@/lib/auth'
@@ -110,14 +111,11 @@ export default function SettingsPage() {
         </Section>
 
         <Section title={t('settings.notifications')}>
-          <label className="flex items-center justify-between gap-4">
-            <span className="text-sm">
-              {t('settings.pushToggle')}
-              <span className="block text-xs text-muted-foreground">{t('common.comingSoon')}</span>
-            </span>
-            {/* TODO: subscribe via PushManager + /api/integrations?action=push_subscribe */}
-            <Switch disabled checked={false} />
-          </label>
+          <NotificationSettings />
+        </Section>
+
+        <Section title={t('settings.storeAlerts')}>
+          <StoreAlertSettings />
         </Section>
 
         <Section title={t('settings.language')}>

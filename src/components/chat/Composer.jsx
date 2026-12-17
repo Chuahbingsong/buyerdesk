@@ -5,6 +5,8 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import QuickReplyPicker from './QuickReplyPicker'
+import { getBuyerOrder, loadBuyerOrders, useBuyerOrders } from '@/hooks/useBuyerOrders'
+import { fillQuickReply, needsOrder } from '@/lib/quickReplyVars'
 
 export const MAX_TEXT = 600 // Shopee per-message limit, also enforced server-side
 export const MAX_IMAGE_BYTES = 4 * 1024 * 1024 // Vercel request body limit is 4.5 MB
@@ -16,7 +18,7 @@ const charCount = (s) => [...s].length
  * Sends are optimistic: the bubble appears immediately (owned by ChatPane),
  * so the box clears right away; failures show on the bubble with a retry.
  */
-export default function Composer({ warnings = [], onSendText, onSendImage }) {
+export default function Composer({ conversation, shopName, warnings = [], onSendText, onSendImage }) {
   const { t } = useTranslation()
   const [text, setText] = useState('')
   const textareaRef = useRef(null)
@@ -46,11 +48,26 @@ export default function Composer({ warnings = [], onSendText, onSendImage }) {
     }
   }
 
+  // Same store as the order panel; no extra fetch (the panel loads it).
+  const { current: order } = useBuyerOrders(conversation?.id, { autoLoad: false })
+  const preview = (body) => fillQuickReply(body, { conversation, shopName, order }).text
+
+  const pickQuickReply = async (body) => {
+    let pickedOrder = order
+    if (needsOrder(body) && conversation?.id) {
+      await loadBuyerOrders(conversation.id).catch(() => {})
+      pickedOrder = getBuyerOrder(conversation.id)
+    }
+    const { text: filled, missing } = fillQuickReply(body, { conversation, shopName, order: pickedOrder })
+    insertQuickReply(filled)
+    if (missing.length) toast.warning(t('chat.quickReplyMissing', { fields: missing.map((v) => `{${v}}`).join(', ') }))
+  }
+
   const insertQuickReply = (body) => {
     const el = textareaRef.current
     const start = el?.selectionStart ?? text.length
     const end = el?.selectionEnd ?? text.length
-    setText(text.slice(0, start) + body + text.slice(end))
+    setText((cur) => cur.slice(0, start) + body + cur.slice(end))
     requestAnimationFrame(() => {
       if (!el) return
       el.focus()
@@ -91,7 +108,7 @@ export default function Composer({ warnings = [], onSendText, onSendImage }) {
         >
           <ImagePlus />
         </Button>
-        <QuickReplyPicker onPick={insertQuickReply} />
+        <QuickReplyPicker onPick={pickQuickReply} preview={preview} />
         <div className="relative flex-1">
           <textarea
             ref={textareaRef}

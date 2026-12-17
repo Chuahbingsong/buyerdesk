@@ -4,7 +4,7 @@
   "functions": {
     "api/chat.js": { "maxDuration": 60 },
     "api/webhook.js": { "maxDuration": 10 },
-    "api/integrations.js": { "maxDuration": 15 },
+    "api/integrations.js": { "maxDuration": 30 },
     "api/cron.js": { "maxDuration": 60 }
   },
   "rewrites": [
@@ -17,6 +17,10 @@
         { "key": "Cache-Control", "value": "public, max-age=0, must-revalidate" },
         { "key": "Service-Worker-Allowed", "value": "/" }
       ]
+    },
+    {
+      "source": "/push-sw.js",
+      "headers": [{ "key": "Cache-Control", "value": "public, max-age=0, must-revalidate" }]
     },
     {
       "source": "/manifest.webmanifest",
