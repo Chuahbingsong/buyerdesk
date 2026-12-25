@@ -54,9 +54,6 @@ export const chatApi = {
   // MyStore Hub order "Chat" link: finds (or looks up on Shopee) this buyer's chat.
   openBuyer: ({ shopId, buyerId, buyerName, orderSn }) =>
     callApi('chat', 'open_buyer', { shop_id: shopId, buyer_id: buyerId, buyer_name: buyerName, order_sn: orderSn }),
-  // First message to a buyer who has never chatted; Shopee creates the chat.
-  start: ({ shopId, buyerId, buyerName, text }) =>
-    callApi('chat', 'start', { shop_id: shopId, buyer_id: buyerId, buyer_name: buyerName, text }),
 }
 
 export const integrationsApi = {

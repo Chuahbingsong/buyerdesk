@@ -6,6 +6,7 @@ import { createTokenCache } from './mystorehub.js'
 import { CONVERSATION_COLS, MESSAGE_COLS, applyLastMessage } from './db.js'
 import { getOneConversation, isFromShop, mapConversation, mapMessage, parseContent, verifyPushSignature } from './shopee.js'
 import { notifyNewMessage } from './notify.js'
+import { adoptPending, findPending } from './shopeeChat.js'
 
 // Shopee push: only code 10 (Webchat) is handled. Must answer 200 fast
 // (target < 2 s); the only outbound API call allowed is get_one_conversation
@@ -81,6 +82,13 @@ async function ensureConversation(admin, { shopId, msg }) {
     if (mapped.buyer_avatar) row.buyer_avatar = mapped.buyer_avatar
   } catch (err) {
     console.warn('[webhook] get_one_conversation skipped:', err?.code ?? err?.status ?? 'error')
+  }
+
+  // A chat opened from an order before it existed on Shopee: give that row the real id.
+  const pending = await findPending(admin, shopId, row.buyer_id)
+  if (pending) {
+    const adopted = await adoptPending(admin, pending, conversationId)
+    return adopted
   }
 
   const { data: created, error: upErr } = await admin

@@ -295,6 +295,9 @@ export default function ChatPane({ conversationId, conversation, shopName, onSho
         )}
       </div>
 
+      {String(conversation?.conversation_id ?? '').startsWith('pending:') && (
+        <p className="border-t bg-muted/60 px-3 py-2 text-xs text-muted-foreground">{t('chat.newChatHint')}</p>
+      )}
       <Composer
         key={conversationId}
         conversation={conversation}

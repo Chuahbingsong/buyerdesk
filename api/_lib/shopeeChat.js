@@ -1,5 +1,6 @@
 import crypto from 'crypto'
 import { HttpError } from './http.js'
+import { buyerOrders } from './mystorehub.js'
 import { CONVERSATION_COLS, MESSAGE_COLS, applyLastMessage, isUuid } from './db.js'
 import {
   getConversationList,
@@ -27,6 +28,97 @@ async function shopAuth(tokens, shopId) {
 function requireShopee(conv) {
   if (conv.platform !== 'shopee') throw new HttpError(400, `Platform ${conv.platform} not supported yet`)
   if (!conv.buyer_id) throw new HttpError(409, 'Conversation has no buyer_id; run sync first')
+}
+
+// A chat opened from an order for a buyer who has never chatted with the shop.
+// Shopee only creates the conversation when the first message goes out, so until
+// then the row holds conversation_id 'pending:<buyer_id>'. The first send puts
+// an order card ahead of the seller's message (Shopee: "If 2 users have no
+// existing conversation, the message must contain order information"), then the
+// row takes the real conversation_id. Same row, same uuid: the open chat stays.
+export const PENDING_PREFIX = 'pending:'
+export const isPending = (conv) => String(conv?.conversation_id ?? '').startsWith(PENDING_PREFIX)
+
+/**
+ * Gives a pending row its real conversation_id. If the webhook or a sync already
+ * stored the real conversation as its own row, its messages move into the
+ * pending row and that duplicate is removed.
+ */
+export async function adoptPending(admin, conv, realConversationId) {
+  const realId = String(realConversationId)
+  const { data: dup, error: dupErr } = await admin
+    .from('conversations')
+    .select('id')
+    .eq('platform', conv.platform)
+    .eq('shop_id', String(conv.shop_id))
+    .eq('conversation_id', realId)
+    .maybeSingle()
+  if (dupErr) throw new Error(`conversation lookup failed: ${dupErr.code}`)
+  if (dup && dup.id !== conv.id) {
+    const { error: mvErr } = await admin.from('messages').update({ conversation_uuid: conv.id }).eq('conversation_uuid', dup.id)
+    if (mvErr) throw new Error(`message move failed: ${mvErr.code}`)
+    const { error: delErr } = await admin.from('conversations').delete().eq('id', dup.id)
+    if (delErr) throw new Error(`duplicate delete failed: ${delErr.code}`)
+  }
+  const { error } = await admin.from('conversations').update({ conversation_id: realId }).eq('id', conv.id)
+  if (error) throw new Error(`conversation adopt failed: ${error.code}`)
+  return { ...conv, conversation_id: realId }
+}
+
+/** Pending row of this buyer in this shop, if any. */
+export async function findPending(admin, shopId, buyerId) {
+  if (!buyerId) return null
+  const { data, error } = await admin
+    .from('conversations')
+    .select(CONVERSATION_COLS)
+    .eq('platform', 'shopee')
+    .eq('shop_id', String(shopId))
+    .eq('conversation_id', `${PENDING_PREFIX}${buyerId}`)
+    .maybeSingle()
+  if (error) throw new Error(`pending lookup failed: ${error.code}`)
+  return data
+}
+
+/** Newest order of this buyer with this shop (MyStore Hub), for the opening order card. */
+async function latestOrder(conv) {
+  let orders = []
+  try {
+    const data = await buyerOrders({ platform: 'shopee', shop_id: conv.shop_id, buyer_user_id: conv.buyer_id, buyer_name: conv.buyer_name })
+    orders = Array.isArray(data?.orders) ? data.orders : []
+  } catch (err) {
+    console.warn('[pending] buyer orders failed:', err?.status ?? err?.code ?? 'error')
+  }
+  const o = orders.find((x) => x?.order_number && /^[A-Za-z0-9]+$/.test(String(x.order_number)))
+  if (!o) {
+    throw Object.assign(new Error('no order'), {
+      name: 'ShopeeError',
+      code: 'no_order',
+      publicMessage: 'Shopee only lets a new chat start with an order, and no order from this buyer was found for this shop.',
+    })
+  }
+  const items = o.items ?? []
+  const display = {}
+  if (items[0]?.name) display.item_name = String(items[0].name).slice(0, 200)
+  if (items[0]?.image_url) display.image_url = String(items[0].image_url).slice(0, 1000)
+  if (o.total_amount != null) display.total = String(o.total_amount)
+  if (o.status) display.status = String(o.status)
+  if (items.length) display.item_count = String(items.reduce((n, i) => n + (Number(i.quantity) || 1), 0))
+  return { orderSn: String(o.order_number), display }
+}
+
+/** After a send on a pending row: find the conversation Shopee made and adopt it. */
+async function settlePending(admin, auth, conv, sent) {
+  let realId = sent?.conversation_id != null && String(sent.conversation_id) !== '0' ? String(sent.conversation_id) : null
+  if (!realId) {
+    try {
+      const hit = await findOnShopee(auth, { buyerId: String(conv.buyer_id) })
+      if (hit?.conversation_id != null) realId = String(hit.conversation_id)
+    } catch (err) {
+      console.warn('[pending] conversation lookup failed:', err?.code ?? 'error')
+    }
+  }
+  // Not found yet: the webhook or the next sync adopts the row by buyer_id.
+  return realId ? adoptPending(admin, conv, realId) : conv
 }
 
 // ---------- sync ----------
@@ -67,6 +159,19 @@ async function syncShop({ admin, tokens, shopId, full }) {
   for (const c of list) if (c?.conversation_id != null) byId.set(String(c.conversation_id), mapConversation(c, shopId))
   const rows = [...byId.values()]
   if (rows.length === 0) return { fetched: 0, upserted: 0 }
+
+  // Chats opened from an order before the buyer had one take their real id here.
+  const { data: pendings, error: pErr } = await admin
+    .from('conversations')
+    .select(CONVERSATION_COLS)
+    .eq('platform', 'shopee')
+    .eq('shop_id', String(shopId))
+    .like('conversation_id', `${PENDING_PREFIX}%`)
+  if (pErr) throw new Error(`pending lookup failed: ${pErr.code}`)
+  for (const p of pendings ?? []) {
+    const hit = rows.find((r) => r.buyer_id && r.buyer_id === p.buyer_id)
+    if (hit) await adoptPending(admin, p, hit.conversation_id)
+  }
 
   // Only write rows that actually changed: every write is a realtime event.
   const { data: existing, error: exErr } = await admin
@@ -113,6 +218,7 @@ export async function syncShopee({ admin, tokens, full }) {
 
 export async function backfillMessages({ admin, tokens, conv, before }) {
   requireShopee(conv)
+  if (isPending(conv)) return { messages: [], next_offset: null, has_more: false }
   const auth = await shopAuth(tokens, conv.shop_id)
   const r = await getMessage(auth, { conversation_id: conv.conversation_id, offset: before || undefined, page_size: 50 })
   const raw = r.messages ?? []
@@ -219,18 +325,28 @@ export async function deliver({ admin, tokens, conv, clientId, messageType, cont
   let sent
   try {
     const auth = await shopAuth(tokens, conv.shop_id)
+    if (isPending(conv) && messageType !== 'order') {
+      // No chat yet: Shopee needs order information first, so the buyer's
+      // newest order card goes out ahead of this message and opens the chat.
+      const { orderSn, display: orderDisplay } = await latestOrder(conv)
+      const opened = await deliver({ admin, tokens, conv, messageType: 'order', content: { order_sn: orderSn }, display: orderDisplay })
+      if (opened.conversation) conv = opened.conversation
+    }
     sent = await sendMessage(auth, { to_id: conv.buyer_id, message_type: messageType, content })
     if (!sent?.message_id) throw Object.assign(new Error('no message_id'), { name: 'ShopeeError', code: 'empty_message_id' })
+    if (isPending(conv)) conv = await settlePending(admin, auth, conv, sent)
   } catch (err) {
-    const code = String(err?.code ?? err?.status ?? 'error')
+    // An HttpError here comes from the opening order card of a pending chat.
+    const code = String(err?.extra?.code ?? err?.code ?? err?.status ?? 'error')
+    const detail = err?.extra?.detail ?? err?.publicMessage
     const { data: failed } = await admin
       .from('messages')
-      .update({ status: 'failed', content: { ...pending.content, send_error: code, send_error_detail: err?.publicMessage } })
+      .update({ status: 'failed', content: { ...pending.content, send_error: code, send_error_detail: detail } })
       .eq('id', id)
       .select(MESSAGE_COLS)
       .maybeSingle()
     console.error('[send] failed:', conv.shop_id, code, err?.requestId ?? '')
-    throw new HttpError(502, 'Send failed', { code, detail: err?.publicMessage, row: failed, warnings })
+    throw new HttpError(502, 'Send failed', { code, detail, row: failed, warnings })
   }
 
   const finalRow = {
@@ -251,12 +367,12 @@ export async function deliver({ admin, tokens, conv, clientId, messageType, cont
       .single()
     row = real
     await applyLastMessage(admin, conv, row)
-    return { message: row, replaced_id: id, warnings }
+    return { message: row, replaced_id: id, warnings, conversation: conv }
   }
   if (updErr) throw new Error(`sent update failed: ${updErr.code}`)
 
-  await applyLastMessage(admin, conv, row)
-  return { message: row, warnings }
+  const updated = await applyLastMessage(admin, conv, row)
+  return { message: row, warnings, conversation: updated }
 }
 
 export async function sendText({ admin, tokens, conv, clientId, text }) {
@@ -293,6 +409,7 @@ export async function sendImage({ admin, tokens, conv, clientId, file }) {
 
 export async function markRead({ admin, tokens, conv }) {
   requireShopee(conv)
+  if (isPending(conv)) return { ok: true, last_read_message_id: null }
   const { data: lastBuyer } = await admin
     .from('messages')
     .select('message_id')
@@ -389,8 +506,9 @@ async function findOnShopee(auth, { buyerId, buyerName }) {
 
 /**
  * body { shop_id, buyer_id?, buyer_name?, order_sn? }
- * → { conversation_uuid } when a chat exists (stored, or found on Shopee and stored now),
- *   else { conversation_uuid: null, buyer_id, buyer_name, can_start }.
+ * → { conversation_uuid } of the stored chat, one found on Shopee and stored now, or a
+ *   new pending chat (see PENDING_PREFIX); { conversation_uuid: null } only when the
+ *   buyer's Shopee ID can't be found.
  */
 export async function openBuyer({ admin, tokens, shopId, buyerId, buyerName, orderSn }) {
   await requireShopeeShop(admin, shopId)
@@ -421,81 +539,15 @@ export async function openBuyer({ admin, tokens, shopId, buyerId, buyerName, ord
     const conv = await saveConversation(admin, mapConversation(hit, shopId))
     return { conversation_uuid: conv.id }
   }
-  return { conversation_uuid: null, buyer_id: id, buyer_name: name, can_start: Boolean(id) }
-}
+  if (!id) return { conversation_uuid: null, buyer_id: null, buyer_name: name }
 
-/**
- * body { shop_id, buyer_id, buyer_name?, text } — sends the first message to a
- * buyer who has no chat with the shop yet; Shopee creates the chat. Then the
- * chat is stored like sync would and its uuid returned.
- */
-export async function startConversation({ admin, tokens, shopId, buyerId, buyerName, text }) {
-  await requireShopeeShop(admin, shopId)
-  if (!buyerId) throw new HttpError(400, 'buyer_id required')
-  const body = typeof text === 'string' ? text.trim() : ''
-  if (!body) throw new HttpError(400, 'text required')
-  if ([...body].length > MAX_TEXT) throw new HttpError(400, `Message exceeds ${MAX_TEXT} characters`, { code: 'too_long' })
-
-  // A chat may have appeared meanwhile (buyer wrote, or a double tap): use it.
-  const existing = await storedConversation(admin, shopId, { buyerId: String(buyerId) })
-  if (existing) {
-    const r = await sendText({ admin, tokens, conv: existing, text: body })
-    return { conversation_uuid: existing.id, message: r.message }
-  }
-
-  const auth = await shopAuth(tokens, shopId)
-  let sent
-  try {
-    sent = await sendMessage(auth, { to_id: String(buyerId), message_type: 'text', content: { text: body } })
-    if (!sent?.message_id) throw Object.assign(new Error('no message_id'), { code: 'empty_message_id' })
-  } catch (err) {
-    const code = String(err?.code ?? err?.status ?? 'error')
-    console.error('[start] send failed:', shopId, code, err?.requestId ?? '')
-    throw new HttpError(502, 'Send failed', { code, detail: err?.publicMessage })
-  }
-
-  // The message is out. Find the chat Shopee made for it.
-  let conversationId = sent.conversation_id != null ? String(sent.conversation_id) : null
-  let one = null
-  try {
-    if (conversationId) one = await getOneConversation(auth, conversationId)
-    else one = await findOnShopee(auth, { buyerId: String(buyerId) })
-  } catch (err) {
-    console.warn('[start] conversation lookup failed:', err?.code ?? 'error')
-  }
-  if (one?.conversation_id != null) conversationId = String(one.conversation_id)
-  if (!conversationId) {
-    // Sent, but Shopee hasn't listed the chat yet; the webhook / next sync stores it.
-    return { conversation_uuid: null, sent: true }
-  }
-
-  const row = one
-    ? mapConversation(one, shopId)
-    : {
-        platform: 'shopee',
-        shop_id: String(shopId),
-        conversation_id: conversationId,
-        buyer_id: String(buyerId),
-        buyer_name: buyerName || null,
-      }
-  if (!row.buyer_id) row.buyer_id = String(buyerId)
-  if (!row.buyer_name && buyerName) row.buyer_name = buyerName
-  const conv = await saveConversation(admin, row)
-
-  const message = {
-    conversation_uuid: conv.id,
+  // No chat on Shopee yet: open an empty one that the first send turns real.
+  const conv = await saveConversation(admin, {
     platform: 'shopee',
-    message_id: String(sent.message_id),
-    from_role: 'seller',
-    message_type: 'text',
-    text: body,
-    content: { text: body },
-    status: 'sent',
-    created_at: toIsoTime(sent.created_timestamp) ?? new Date().toISOString(),
-  }
-  // ignoreDuplicates: the webhook may have stored the same message already.
-  const { error } = await admin.from('messages').upsert(message, { onConflict: 'platform,message_id', ignoreDuplicates: true })
-  if (error) throw new Error(`message insert failed: ${error.code}`)
-  await applyLastMessage(admin, conv, message)
-  return { conversation_uuid: conv.id }
+    shop_id: String(shopId),
+    conversation_id: `${PENDING_PREFIX}${id}`,
+    buyer_id: id,
+    buyer_name: name,
+  })
+  return { conversation_uuid: conv.id, pending: true }
 }

@@ -185,7 +185,7 @@ The warnings don't block sending.
 | `/login` | email/password sign-in |
 | `/` | inbox, no chat selected (`/?tab=unreplied` opens the Unreplied tab) |
 | `/chat/:id` | inbox with that chat open |
-| `/c?platform=&shop_id=&buyer_id=&buyer_name=&order_sn=` | deep link from MyStore Hub: matches on (platform, shop_id, buyer_id), falls back to buyer_name. For Shopee, if neither finds a stored chat it calls `/api/chat?action=open_buyer`, which looks up the buyer ID from `order_sn` when missing and searches the shop's newest 500 Shopee chats; if there is still none, the page offers a box to send the first message (`/api/chat?action=start`), which makes Shopee create the chat |
+| `/c?platform=&shop_id=&buyer_id=&buyer_name=&order_sn=` | deep link from MyStore Hub, always lands in the chat. Matches on (platform, shop_id, buyer_id), falls back to buyer_name. For Shopee, if neither finds a stored chat it calls `/api/chat?action=open_buyer`, which looks up the buyer ID from `order_sn` when missing, searches the shop's newest 500 Shopee chats, and otherwise opens an empty chat with `conversation_id` `pending:<buyer_id>`. Shopee refuses a first message without order information, so the first send in a pending chat sends the buyer's newest order card (from MyStore Hub) first; the row then takes the real conversation id (also adopted by the webhook or sync if they see the chat first) |
 | `/settings` | quick replies, notifications (this device + unreplied alert), language, log out |
 
 If you're signed out, protected routes send you to `/login` and back to the original URL (query string included) once you sign in.
