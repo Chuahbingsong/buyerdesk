@@ -204,7 +204,7 @@ function MessageBubble({ message: m, platform, onRetry }) {
             <span className="flex items-center gap-0.5 text-destructive">
               <AlertCircle className="h-3 w-3" />
               {t('chat.failed')}
-              {c.send_error ? ` (${c.send_error})` : ''}
+              {c.send_error === 'no_order' ? ` (${t('chat.noOrderToStart')})` : c.send_error ? ` (${c.send_error})` : ''}
             </span>
           )}
         </span>
